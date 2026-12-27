@@ -1,5 +1,5 @@
 #!/bin/bash
-# No host mounts. Copy only the Linux source tree into a disposable container.
+# No host mounts. Copy the Linux tree and historical test inputs into a disposable container.
 set -euo pipefail
 image=$1
 mode=$2
@@ -27,6 +27,7 @@ finish() {
 }
 trap finish EXIT
 docker cp linux "$id":/
+docker cp compatibility "$id":/
 docker exec "$id" bash linux/tests/integration/setup.sh "$mode"
 docker exec "$id" python3 linux/tests/check_apt_api.py
 docker exec "$id" python3 -B -m unittest discover -s linux/tests
