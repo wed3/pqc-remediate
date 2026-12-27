@@ -57,7 +57,7 @@ def negotiated(x):
 def classify(a, b, c, d):
     states = a, b, c, d
     defaults = [hybrid(x.get("default")) for x in states]
-    if defaults[0] not in RANK:
+    if any(group in ("unknown", "unavailable") for group in defaults) or defaults[0] not in RANK:
         return "inconclusive"
     if "negotiation_failure" in defaults[1:]:
         return "service_regression"
@@ -81,6 +81,8 @@ def classify(a, b, c, d):
         or ("sntrup" in old - new and "mlkem" not in new)
     ):
         return "capability_regression"
+    # Compare the package effect at both fixed configurations. A policy
+    # may hide an existing algorithm without removing it from the client.
     if l > i and l >= max(j, k):
         return "configuration_only"
     if k > max(i, l) and defaults[2] not in old | original:
@@ -91,7 +93,7 @@ def classify(a, b, c, d):
         return "preference_improvement"
     if old != new or configured != original or k != l:
         return "inconclusive"
-    return "already_capable" if i else "ordinary_maintenance"
+    return "already_capable" if old.intersection({"sntrup", "mlkem"}) else "ordinary_maintenance"
 
 
 def enforcement(before, strict):
@@ -215,6 +217,11 @@ def summary(rows, out):
         totals["proposed"] += proposal(r)
         if r["status"] in ("measured", "control"):
             totals.update(set(r["outcomes"].values()) - {"ordinary_maintenance"})
+            for protocol in ("ssh", "tls"):
+                if r.get("restricted_configuration", {}).get(protocol) == "configuration_only":
+                    totals["restricted_configuration_" + protocol] += 1
+                if protocol in r.get("enforcement_improvement", []):
+                    totals["enforcement_" + protocol] += 1
             if r["status"] == "measured" and set(r["outcomes"].values()) <= {
                 "ordinary_maintenance",
                 "already_capable",
@@ -243,4 +250,6 @@ def summary(rows, out):
     lines += ["", json.dumps(totals, sort_keys=True)]
     (out / "summary.json").write_text(json.dumps(totals, sort_keys=True))
     (out / "summary.md").write_text("\n".join(lines) + "\n")
+    if os.getenv("GITHUB_ACTIONS"):
+        print("::notice::" + json.dumps(dict(totals=totals)))
     print("\n".join(lines))

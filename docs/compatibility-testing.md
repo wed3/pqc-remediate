@@ -56,7 +56,9 @@ mixing or production downgrade is permitted.
 ## Measurements
 
 A uses original packages and the default loopback service profile. D runs
-the remediated profile on those packages before any transaction. B and C
+the remediated profile on those packages before any transaction. When SSH
+offers SNTRUP without ML-KEM, the configured client prefers SNTRUP and keeps
+classical fallback. The ML-KEM profile configures the server. B and C
 repeat those respective profiles after installation. Each starts fresh
 processes with separate profile files. Configuration controls record only A
 and D. A restricted service profile separately models existing legacy settings.

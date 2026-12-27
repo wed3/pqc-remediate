@@ -2,11 +2,24 @@
   "$schema":"https://json-schema.org/draft/2020-12/schema",
   "title":"Unreviewed APT lab observation v1",
   "type":"object",
-  "required":["schema","scenario","commit","workflow","host","environment","timestamp","expires","status","category","trusted","production_authorized","limitations","reboot","continuity","idempotent"],
+  "required":["schema","scenario","code_hash","commit","workflow","host","environment","timestamp","expires","status","category","trusted","production_authorized","limitations","reboot","continuity","idempotent"],
   "properties":{
     "schema":{"const":1},
     "scenario":{"type":"object","required":["id","schema","production_authorized"],"properties":{"schema":{"const":1},"production_authorized":{"const":false}}},
     "commit":{"type":"string","pattern":"^[0-9a-f]{40}$"},
+    "code_hash":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+    "host":{"type":"string"},
+    "guest":{"enum":["amd64","arm64"]},
+    "installed":{"type":"boolean"},
+    "attempted":{"type":"boolean"},
+    "before":{"$ref":"#/$defs/packages"},
+    "after":{"$ref":"#/$defs/packages"},
+    "idempotent":{"type":["boolean","null"]},
+    "persistent":{"type":"boolean"},
+    "continuity":{"type":["boolean","null"]},
+    "snapshot_restored":{"type":"boolean"},
+    "image":{"type":"string","minLength":1},
+    "limitations":{"type":"array","items":{"type":"string"}},
     "workflow":{"type":"string"},
     "environment":{"enum":["metadata_only","native_container","tcg","kvm"]},
     "timestamp":{"type":"integer","minimum":1},
@@ -16,7 +29,21 @@
     "category":{"enum":["configuration","transaction","negative","infrastructure"]},
     "status":{"enum":["measured","control","blocked_security_lifecycle","blocked_authentication","incompatible_transaction","unavailable_packages","infrastructure_failure","service_regression","capability_regression","inconclusive","deferred"]}
   },
-  "if":{"properties":{"status":{"const":"measured"}}},
+  "$defs":{
+    "packages":{"type":"object","minProperties":1,"additionalProperties":{"type":"string","minLength":1}},
+    "stage":{"type":"object","required":["ssh","tls","libraries"],
+      "properties":{"ssh":{"$ref":"#/$defs/probe"},"tls":{"$ref":"#/$defs/probe"},"libraries":{"type":"object"}}},
+    "probe":{"type":"object","required":["available","forced","default"],
+      "properties":{"available":{"type":"array","minItems":1,"uniqueItems":true,"items":{"type":"string"}},
+        "default":{"type":"string"},"forced":{"type":"object","additionalProperties":{"type":"string"}}}}
+  },
+  "allOf":[
+    {"if":{"properties":{"status":{"enum":["measured","control"]}}},
+     "then":{"required":["A","D","guest","before","outcomes","image"],
+       "properties":{"A":{"$ref":"#/$defs/stage"},"D":{"$ref":"#/$defs/stage"}}}},
+    {"if":{"properties":{"status":{"const":"control"}}},
+     "then":{"properties":{"B":false,"C":false,"after":false}}},
+    {"if":{"properties":{"status":{"const":"measured"}}},
   "then":{"required":["A","B","C","D","before","after","outcomes","installed","attempted","guest"],
-    "properties":{"installed":{"const":true},"attempted":{"const":true},"category":{"const":"transaction"}}}
+    "properties":{"B":{"$ref":"#/$defs/stage"},"C":{"$ref":"#/$defs/stage"},"installed":{"const":true},"attempted":{"const":true},"category":{"const":"transaction"}}}}]
 }

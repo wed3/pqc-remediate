@@ -167,12 +167,24 @@ def profile(directory, configure, strict, legacy, replay=False):
         args += ["-oKexAlgorithms=" + ",".join([x for x in hybrids if x.startswith("sntrup")] + [CLASSIC])]
     if configure and ML in hybrids:
         args += ["-oKexAlgorithms=" + ML + ("" if strict else "," + CLASSIC)]
+    # SSH clients decide preference. Keep fallback and distinguish a
+    # preferred hybrid from the single-algorithm availability checks.
+    preference = ""
+    if configure and ML not in hybrids:
+        sn = next(
+            (k for k in hybrids if k in ("sntrup761x25519-sha512", "sntrup761x25519-sha512@openssh.com")),
+            None,
+        )
+        if sn:
+            preference = "^" + sn
     curves = ":".join(groups[:-1] if strict and len(groups) > 1 else groups) if configure else "auto"
     if legacy:
         curves = "X25519"
     # Persist only the explicit repeat-test profile.
     if not replay:
+        write_changed(directory / "client.preference", preference)
         write_changed(directory / "sshd.args", "\n".join(args))
+    preference = (directory / "client.preference").read_text()
     args = (directory / "sshd.args").read_text().splitlines()
     if not replay:
         write_changed(
@@ -185,7 +197,8 @@ def profile(directory, configure, strict, legacy, replay=False):
     run(*nginx, "-t")
     run(*args, "-t")
     server = find(r"(?m)^kexalgorithms (.+)", output(*args, "-T"))
-    client = find(r"(?m)^kexalgorithms (.+)", output("ssh", "-G", "127.0.0.1"))
+    client_options = ["-oKexAlgorithms=" + preference] if preference else []
+    client = find(r"(?m)^kexalgorithms (.+)", output("ssh", *client_options, "-G", "127.0.0.1"))
     processes = []
     try:
         for command in (args + ["-D", "-e"], nginx + ["-g", "daemon off; master_process off;"]):
@@ -197,12 +210,13 @@ def profile(directory, configure, strict, legacy, replay=False):
         time.sleep(0.2)
         if any(p.poll() is not None for p in processes):
             raise ValueError("loopback service failed")
-        default = ssh(None)
+        default = ssh(preference)
         return dict(
             ssh=dict(
                 available=algorithms,
                 deny=CLASSIC if strict and ML in hybrids else None,
                 client=client,
+                client_preference=preference,
                 server=server,
                 default=default["group"],
                 host=default["host"],

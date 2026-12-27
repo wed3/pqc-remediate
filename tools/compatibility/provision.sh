@@ -56,7 +56,10 @@ update
 if [[ $3 == cloud || $3 == updated ]]; then
   pins=()
   for p in openssh-server openssh-client openssh-sftp-server openssl; do
-    if ! dpkg-query -W "$p" >/dev/null 2>&1; then pins+=("$p"); fi
+    # dpkg-query can return success for an uninstalled package in the status database.
+    if [[ $(dpkg-query -W -f='${db:Status-Status}' "$p" 2>/dev/null || true) != installed ]]; then
+      pins+=("$p")
+    fi
   done
 fi
 if [[ $3 == services ]]; then pins+=(ca-certificates curl); fi

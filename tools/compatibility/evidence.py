@@ -4,7 +4,7 @@ import datetime as dt
 import hashlib
 import jsonschema
 from generate_scenarios import ROOT, DATA, POLICY, identifier, load, require, assess_support
-from observations import outcomes, runtime_ok
+from observations import outcomes, runtime_ok, enforcement, classify
 
 DAY = 86400
 
@@ -94,6 +94,19 @@ def validate(record, now):
         require(record["after"] == expected, "transaction mismatch")
     for key in ("AD" if control else "ABCD"):
         require(runtime_ok(record[key]), "library ownership")
+    if "restricted" in record:
+        expected_control = {}
+        for p in ("ssh", "tls"):
+            a, d = record["restricted"][p], record["D"][p]
+            expected_control[p] = classify(a, a, d, d)
+        require(expected_control == record.get("restricted_configuration"), "invalid restricted result")
+    else:
+        require("restricted_configuration" not in record, "missing restricted probe")
+    if "strict" in record:
+        allowed = [p for p in ("ssh", "tls") if enforcement(record["B"][p], record["strict"][p])]
+        require(allowed == record.get("enforcement_improvement"), "unverified enforcement")
+    else:
+        require("enforcement_improvement" not in record, "missing strict probe")
     result = outcomes(record)
     require(
         result == record["outcomes"]

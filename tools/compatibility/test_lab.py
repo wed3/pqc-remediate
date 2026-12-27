@@ -37,6 +37,12 @@ class Classification(unittest.TestCase):
     def test_equivalent_configuration(self):
         self.assertEqual(classify(sample(X, M), self.b, self.c, self.b), "configuration_only")
 
+    def test_sntrup_preference_without_upgrade(self):
+        original = sample(X, S)
+        preferred = sample(S, X)
+        self.assertEqual(classify(original, original, preferred, preferred), "configuration_only")
+        self.assertEqual(classify(*[original] * 4), "already_capable")
+
     def test_transition(self):
         self.assertEqual(classify(sample(S), self.b, self.c, sample(S)), "hybrid_algorithm_transition")
 
@@ -200,6 +206,40 @@ class Records(unittest.TestCase):
             self.assertFalse(recent(self.root, s, NOW, "image"))
         s["repositories"]["trixie"]["sha256"] = "c" * 64
         self.assertFalse(recent(self.root, s, NOW, "image"))
+
+    def test_unsubstantiated_claims(self):
+        for key in ("restricted_configuration", "enforcement_improvement"):
+            with self.assertRaises(ValueError):
+                validate(dict(self.r, **{key: ["ssh"]}), NOW)
+
+    def test_configuration_cannot_propose(self):
+        for stage, value in zip("ABCD", (sample(X, M), sample(M, X), sample(M, X), sample(M, X))):
+            self.r[stage]["ssh"] = value
+        self.r.update(
+            environment="kvm", snapshot_restored=True, continuity=True, persistent=True, idempotent=True
+        )
+        self.assertFalse(proposal(self.r))
+
+    def test_independent_control(self):
+        s = generate(report(), "updated", DAY)[0]
+        r = finalize(
+            s,
+            dict(
+                status="control",
+                guest="amd64",
+                before=self.r["before"],
+                A=self.r["A"],
+                D=self.r["D"],
+                image="image",
+                code_hash=code_hash(),
+            ),
+            SHA,
+            "amd64",
+            NOW,
+        )
+        validate(r, NOW)
+        with self.assertRaises(jsonschema.ValidationError):
+            validate(dict(r, B=r["A"]), NOW)
 
     def test_invalid(self):
         for k, v in (
