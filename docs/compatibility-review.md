@@ -79,8 +79,10 @@ results cannot create a proposal. Enabling a future writer requires separate
 trusted code and permission review, strict request validation and independent
 reproduction; importing an artifact must never grant a write capability. No
 workflow automatically approves, merges, publishes or changes the evidence bundle.
-A missing read permission or expired archive fails acquisition visibly; existing
-offline findings remain usable. Schedules take effect only on the default branch.
+A missing read permission, expired archive or rejected input fails the job visibly
+and leaves a fixed unavailable-review JSON/Markdown report and job summary when
+artifact storage is available. It contains no imported content or credentials;
+existing offline findings remain usable. Schedules take effect only on the default branch.
 
 Independent reproduction is available through the Evidence reproduction workflow.
 Its default is dry-run. An explicit execute request selects at most two verified

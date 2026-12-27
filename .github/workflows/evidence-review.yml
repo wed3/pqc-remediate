@@ -65,6 +65,20 @@ jobs:
           /tmp/reviewer/bin/python -B tools/review/prepare.py --input archives --output staged --verify-github
       - name: Publish concise job summary
         run: cat review/review.md staged/pr-preview.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Record unavailable review without imported data or credentials
+        if: failure()
+        run: |
+          mkdir -p unavailable
+          python3 - <<'PYREPORT'
+          import json
+          from pathlib import Path
+          report = dict(schema=1, status="review_unavailable", verified=False,
+                        production_authorized=False, proposals=0, observations=[],
+                        limitations=["Archive acquisition or review failed; check permissions, expiry, transport and input rejection in the job log. No review conclusions were produced."])
+          Path("unavailable/review.json").write_text(json.dumps(report, indent=2) + "\n")
+          Path("unavailable/review.md").write_text("# Review unavailable\n\nNo review conclusions or PR proposals were produced. Check the failed job step for permissions, expiry, transport or rejected input.\n")
+          PYREPORT
+          cat unavailable/review.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -73,5 +87,6 @@ jobs:
             review/
             verified-review/
             staged/
+            unavailable/
           retention-days: 14
           if-no-files-found: warn
