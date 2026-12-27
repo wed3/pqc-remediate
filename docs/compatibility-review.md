@@ -1,0 +1,62 @@
+# Offline observation review
+
+I review lab observations separately from administrator evidence. Nothing in this
+review path edits the standalone CLI, bundled records or production permissions.
+
+```sh
+python3 -B tools/review/review.py --input observations/ --output review/
+python3 -B tools/review/review.py --input 17999163397.zip --output review-api/ --verify-github
+python3 -B -m unittest discover -s tools/review -v
+```
+
+Use a fresh output directory. Python 3.11+ and jsonschema are required. The default
+is offline; `--now UNIX_SECONDS` makes replay deterministic. JSON and concise
+Markdown preserve verification gaps. Imported code is never executed. Inputs and
+outputs must be separate. ZIPs are read without extraction. Symlinks, special
+files, unsafe or duplicate paths, duplicate keys, nonfinite numbers and excessive
+size, depth, entry count or expansion are rejected. Limits are 512 entries,
+2 MiB per file, 64 MiB total and 100:1 compression. Keep inputs in a private
+workspace without concurrent writers.
+
+## Findings and trust
+
+The reviewer reuses the lab schema, validator and four-state classifier. A is
+original packages, B packages alone, C packages and configuration, and D
+configuration alone. SSH and TLS are independent. A gain available in D is
+configuration-only. Unknown results cannot establish improvement. Regressions,
+conflicts, expiry and lifecycle blocks prevent promotion. Identical content is
+counted once; changed run IDs do not establish independent corroboration. A new
+timestamp does not silently supersede a contradictory report. Supersession
+requires a future explicit trusted review decision.
+
+Offline hashes bind content, not origin. Optional verification reads the fixed
+`wed3/pqc-remediate` repository through authenticated `gh api`. Name downloaded
+ZIPs with their artifact ID. Verification binds archive SHA-256, repository,
+workflow path, successful run and jobs, commit, run attempt and trusted `main`
+ref. Missing metadata, inaccessible archives, failed jobs and development refs
+remain unverified. Imported metadata files cannot substitute for API reads.
+
+The current v1 measurement protocol lacks complete dependency archive evidence,
+independent client/server acceptance and production CLI recovery acceptance.
+It also lacks run-attempt identity in historical records. Package gains therefore
+remain awaiting reproduction, even with matching measurements on separate runs.
+Readiness is deliberately unreachable until these gaps are implemented and
+verified. Reboot, snapshot restore, copied reports and repeated jobs do not prove
+fresh independent reproduction. Synthetic positives exist only in tests.
+
+The lifecycle policy still expires on **27 March 2027**. Review it against vendor
+sources before then; a successful compatibility run cannot extend it. Bookworm
+backports remain suspended. Ordinary vendor maintenance should continue even
+when it invalidates a compatibility match.
+
+## Rechecked historical measurement
+
+On 27 December 2026, the Ubuntu 22.04 amd64 archive from
+[run 52168565241](https://github.com/wed3/pqc-remediate/actions/runs/52168565241)
+was still downloadable. Artifact `17999163397` matched API digest
+`6d520a176c645298fe3e4d2c04bb98234dfdafcb8da0f49b58f2e91e766345b1`.
+Its seven unique records recomputed as SSH configuration-only and TLS ordinary
+maintenance, with zero proposals. This was an offline re-review of existing
+measurements at `954c5603a70b29291733debd2065e76aefc38eb3`, not a new lab run
+or verification of the claimed twelve independent experiments. Provenance
+remains incomplete. No production SSH remediation was authorized by this review.

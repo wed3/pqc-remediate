@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Added bounded offline [observation review](docs/compatibility-review.md),
+  four-state reclassification, explicit provenance gaps and adversarial tests.
+
 * Added [isolated APT compatibility testing](docs/compatibility-testing.md)
   for package changes and SSH and TLS configuration controls.
 

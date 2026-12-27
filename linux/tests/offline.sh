@@ -7,7 +7,7 @@ done
 sh -n freebsd/pqc-check.sh
 shellcheck -S error linux/pqc-check.sh config-audit/pqc-config-audit.sh freebsd/pqc-check.sh
 shellcheck linux/tests/*.sh linux/tests/integration/*.sh linux/tests/vm/*.sh
-PYTHONPYCACHEPREFIX="$tmp" python3 -m compileall -q linux tools/discovery
+PYTHONPYCACHEPREFIX="$tmp" python3 -m compileall -q linux tools/discovery tools/compatibility tools/review
 python3 -B -m unittest discover -s linux/tests -v
 python3 linux/validate_evidence.py
 for f in config-audit/tests/*.xml; do
@@ -23,3 +23,4 @@ python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["checks"] 
 python3 -B -m unittest discover -s tools/discovery -v
 shellcheck tools/compatibility/provision.sh
 python3 -B -m unittest discover -s tools/compatibility -v
+python3 -B -m unittest discover -s tools/review -v

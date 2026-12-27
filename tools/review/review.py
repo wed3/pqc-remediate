@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+"""Deterministic offline review. Never emits production authorization or executes input."""
+
+import argparse
+from collections import defaultdict
+import datetime as dt
+import hashlib
+import json
+from pathlib import Path
+import sys
+import time
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/compatibility"))
+import jsonschema
+from evidence import validate
+from generate_scenarios import DATA, POLICY, load
+from observations import BENEFITS, outcomes
+from lifecycle import assess_support
+from inputs import collect
+import provenance
+
+CATEGORIES = ("invalid", "expired", "conflicting", "superseded", "lifecycle_blocked",
+              "ordinary_maintenance", "already_capable", "configuration_only", "package_gains",
+              "hybrid_transitions", "regressions", "insufficient_evidence",
+              "awaiting_reproduction", "ready_for_human_review")
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"),
+                                     ensure_ascii=True).encode()).hexdigest()
+
+
+def lifecycle(scenario, now):
+    day = dt.datetime.fromtimestamp(now, dt.timezone.utc).date().isoformat()
+    v = "debian" if scenario["distro"].startswith("debian") else "ubuntu"
+    if not POLICY["reviewed"] <= day <= POLICY["review_until"]:
+        return False
+    for n, change in scenario["changes"].items():
+        if not change["sources"]:
+            return False
+        for source in change["sources"]:
+            status = assess_support(POLICY, v, scenario["release"], scenario["arch"],
+                                    source["suite"], "main", scenario["family"], n, day)
+            if not status["eligible"]:
+                return False
+    # A configuration control still needs a supported distribution and architecture.
+    release = POLICY["vendors"][v]["releases"][scenario["release"]]
+    return (day <= release["standard_end"] and scenario["arch"] in POLICY["architectures"])
+
+
+def inspect(item, now, verify=False, verifier=provenance.check):
+    record = item["record"]
+    result = dict(id=digest(record), category="invalid", findings=[], outcomes={},
+                  expires=record.get("expires"), sources=[item["name"]],
+                  provenance="unverified", production_authorized=False)
+    try:
+        jsonschema.validate(record, load(DATA / "schemas/observation.json"))
+        jsonschema.validate(record["scenario"], load(DATA / "schemas/scenario.json"))
+        # Recompute from measured states before consulting the claimed result.
+        measured = all(k in record for k in "AD")
+        if measured:
+            result["outcomes"] = outcomes(record)
+        validate(record, record["timestamp"])
+        if record["timestamp"] > now:
+            raise ValueError("future observation")
+        result.update(transaction=record["scenario"]["transaction"],
+                      scenario=record["scenario"]["id"], commit=record["commit"],
+                      run=record["workflow"], environment=record["environment"],
+                      timestamp=record["timestamp"])
+        missing = (verifier(record, item["archive"]) if verify
+                   else ["independent GitHub provenance not verified (offline)"])
+        result["provenance"] = "verified" if not missing else "unverified"
+        result["findings"].extend(missing)
+        if record["expires"] <= now:
+            result["category"] = "expired"
+        elif not lifecycle(record["scenario"], now) or record["status"] == "blocked_security_lifecycle":
+            result["category"] = "lifecycle_blocked"
+        elif record.get("synthetic") is True or record.get("fixture") is True:
+            result["category"] = "insufficient_evidence"
+            result["findings"].append("synthetic results are test-only")
+        elif not measured:
+            result["category"] = "insufficient_evidence"
+        else:
+            values = set(result["outcomes"].values())
+            if values & {"service_regression", "capability_regression"}:
+                result["category"] = "regressions"
+            elif "inconclusive" in values:
+                result["category"] = "insufficient_evidence"
+            elif values & BENEFITS:
+                result["category"] = ("hybrid_transitions" if "hybrid_algorithm_transition" in values
+                                      else "package_gains")
+                result["findings"] += promotion_gaps(record)
+            elif "configuration_only" in values:
+                result["category"] = "configuration_only"
+            elif "already_capable" in values:
+                result["category"] = "already_capable"
+            else:
+                result["category"] = "ordinary_maintenance"
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError,
+            OverflowError, jsonschema.ValidationError):
+        # Do not render input-controlled exception text into Markdown or Actions logs.
+        result["findings"].append("schema, clock, policy, code, transaction or measurement validation failed")
+        if set(result["outcomes"].values()) & {"service_regression", "capability_regression"}:
+            result["category"] = "regressions"
+    return result
+
+
+def promotion_gaps(record):
+    gaps = []
+    if record["environment"] not in ("kvm", "tcg"):
+        gaps.append("fresh disposable VM verification missing")
+    for key in ("continuity", "persistent", "idempotent", "snapshot_restored"):
+        if record.get(key) is not True:
+            gaps.append(key + " verification missing")
+    # v1 loopback profiles and snapshot restoration do not exercise CLI rollback,
+    # administrator overrides or independent cross-version clients. Self-reported
+    # extension fields cannot upgrade this legacy measurement protocol.
+    gaps += ["production CLI recovery and administrator-policy acceptance missing",
+             "complete dependency archive hashes and independent signed-origin verification missing",
+             "independent client/server interoperability and service-health acceptance missing"]
+    return gaps
+
+
+def review(items, now, verify=False, verifier=provenance.check):
+    rows, records = {}, {}
+    for item in items:
+        key = digest(item["record"])
+        if key in rows:
+            rows[key]["sources"].append(item["name"])
+            continue
+        rows[key] = inspect(item, now, verify, verifier)
+        records[key] = item["record"]
+    identities = defaultdict(list)
+    for row in rows.values():
+        if "scenario" in row:
+            identities[(row["run"], row["scenario"], row["environment"])].append(row)
+    for group in identities.values():
+        if len(group) > 1:
+            for row in group:
+                row["category"] = "conflicting"
+                row["findings"].append("conflicting records for one run/scenario/environment")
+    # No newer timestamp silently supersedes a contradictory measurement. An
+    # explicit trusted review is required to retire a record.
+    promising = [r for r in rows.values() if r["category"] in ("package_gains", "hybrid_transitions")]
+    for row in promising:
+        record = records[row["id"]]
+        peers = []
+        for other in promising:
+            candidate = records[other["id"]]
+            if (other["id"] != row["id"] and other["run"] != row["run"]
+                    and other["transaction"] == row["transaction"]
+                    and candidate["scenario"]["stock"] == record["scenario"]["stock"]
+                    and candidate.get("before") == record.get("before")
+                    and candidate.get("after") == record.get("after")
+                    and other["outcomes"] == row["outcomes"]
+                    and other["environment"] in ("kvm", "tcg")
+                    and other["provenance"] == row["provenance"] == "verified"):
+                # Legacy records cannot distinguish copied measurements or a reboot
+                # from a freshly provisioned independent experiment.
+                peers.append(other["id"])
+        row["matching_separate_runs"] = sorted(peers)
+        row["independent_corroboration"] = False
+        row["findings"].append("fresh independent reproduction not established")
+        row["finding"] = row["category"]
+        row["category"] = "awaiting_reproduction"
+    result = sorted(rows.values(), key=lambda r: r["id"])
+    counts = {category: sum(r["category"] == category for r in result) for category in CATEGORIES}
+    return dict(schema=1, reviewed_at=now, policy_deadline=POLICY["review_until"],
+                bookworm_backports="suspended", input_observations=len(items),
+                unique_observations=len(result), duplicates=len(items) - len(result), counts=counts,
+                proposals=0, production_authorized=False, observations=result)
+
+
+def markdown(report):
+    lines = ["# Compatibility review", "", "All observations remain untrusted for production.",
+             "", f"Policy deadline: {report['policy_deadline']}. Bookworm backports: suspended.",
+             f"Inputs: {report['input_observations']}; unique: {report['unique_observations']}; "
+             f"copies: {report['duplicates']}; proposals: 0.", ""]
+    lines += [f"- {key}: {value}" for key, value in report["counts"].items() if value]
+    lines += ["", "| Observation | Finding | SSH | TLS | Provenance |", "|---|---|---|---|---|"]
+    for row in report["observations"]:
+        lines.append("| " + " | ".join([row["id"][:12], row["category"],
+                     row["outcomes"].get("ssh", "unknown"), row["outcomes"].get("tls", "unknown"),
+                     row["provenance"]]) + " |")
+    lines += ["", "See review.json for verification gaps. No administrator evidence was generated."]
+    return "\n".join(lines) + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--input", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--now", type=int, default=None, help="fixed Unix review time for offline replay")
+    parser.add_argument("--verify-github", action="store_true", help="read independent metadata using gh")
+    args = parser.parse_args()
+    try:
+        if any(p.is_symlink() for p in (args.output.absolute(), *args.output.absolute().parents)):
+            raise ValueError("unsafe output")
+        source, target = args.input.resolve(), args.output.resolve()
+        if source == target or source in target.parents or target in source.parents:
+            raise ValueError("input/output overlap")
+        report = review(collect(args.input), args.now if args.now is not None else int(time.time()),
+                        args.verify_github)
+        args.output.mkdir(parents=True, exist_ok=True)
+        for name, content in (("review.json", json.dumps(report, sort_keys=True, indent=2) + "\n"),
+                              ("review.md", markdown(report))):
+            path = args.output / name
+            if path.is_symlink() or path.exists():
+                raise ValueError("output already exists; use a fresh directory")
+            with path.open("x") as stream:
+                stream.write(content)
+    except (OSError, ValueError, RecursionError, zipfile.BadZipFile, RuntimeError) as exc:
+        parser.exit(2, "review rejected input or output: " + type(exc).__name__ + "\n")
+
+
+if __name__ == "__main__":
+    main()
