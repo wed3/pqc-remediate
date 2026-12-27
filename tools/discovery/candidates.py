@@ -1,6 +1,7 @@
 """Bounded resolver scenarios. Only apt-get --simulate is exposed here."""
 import hashlib
 import itertools
+from functools import lru_cache
 import json
 import re
 import subprocess
@@ -13,6 +14,7 @@ def identifier(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
+@lru_cache(maxsize=256)
 def newer(a, b):
     result = subprocess.run(["dpkg", "--compare-versions", a, "gt", b], timeout=5)
     if result.returncode not in (0, 1):
@@ -51,7 +53,8 @@ def inventory(indexes, ctx, names, policy):
                 support = assess_support(policy, ctx["distro"], ctx["release"], ctx["arch"], repo["suite"],
                                          repo["component"], source, name, ctx["day"])
                 row = dict(**ctx, repository=repo["suite"], origin=repo["origin"], component=repo["component"],
-                           authenticated=repo["authenticated"], issued=repo["issued"], source=source, binary=name, version=version,
+                           authenticated=repo["authenticated"], issued=repo["issued"], discovered_at=repo["retrieved"],
+                           source=source, binary=name, version=version,
                            architecture=arch, sha256=item["SHA256"], size=int(item["Size"]), relationships=rel,
                            maintenance=support, evidence="unverified")
                 row["id"] = identifier([ctx["distro"], ctx["release"], ctx["arch"], *key, row["sha256"]])
@@ -61,11 +64,17 @@ def inventory(indexes, ctx, names, policy):
     return list(rows.values())
 
 
+class DependencyConflict(ValueError):
+    """An unsatisfiable scenario, distinct from an unavailable resolver."""
+
+
 class Resolver:
     def __init__(self, work, arch, keyring):
         self.work = work
         self.status = work/"status"
         self.status.touch()
+        if not re.fullmatch(r"/[a-zA-Z0-9./_+-]+", keyring):
+            raise ValueError("invalid keyring path")
         self.keyring = keyring
         self.config = work/"apt.conf"
         if not re.fullmatch(r"/[a-zA-Z0-9./_-]+", str(work)):
@@ -94,11 +103,14 @@ APT::Architectures {{ "{arch}"; }};
                              env={"APT_CONFIG": str(self.config), "LC_ALL": "C", "PATH": "/usr/bin:/bin"},
                              timeout=90, capture_output=True, text=True)
         if run.returncode:
+            if any(marker in run.stdout + run.stderr for marker in
+                   ("unmet dependencies", "held broken packages", "pkgProblemResolver", "Conflicting decisions")):
+                raise DependencyConflict("unsatisfiable dependencies")
             raise ValueError("APT simulation failed")
         result = {}
         for line in run.stdout.splitlines():
             if line.startswith("Remv "):
-                raise ValueError("resolver proposed removal")
+                raise DependencyConflict("resolver proposed removal")
             if line.startswith("Inst "):
                 match = re.match(r"Inst ([a-z0-9.+-]+)(?::\w+)? (?:\[[^]]+\] )?\(([^ ]+)", line)
                 if not match or match[1] in result:
@@ -155,7 +167,7 @@ def scenarios(indexes, ctx, policy, work, keyring):
                 args = requested
             try:
                 changes = resolver.simulate(selection, args)
-            except ValueError:
+            except DependencyConflict:
                 conflicts.append(dict(family=family, action="blocked_dependency_conflict", backports=backports))
                 continue
             if changes:
@@ -185,4 +197,6 @@ def scenarios(indexes, ctx, policy, work, keyring):
                            evidence="unverified", expected="unknown", probe=policy["families"][family]["probe"],
                            tests=["availability", "configuration", "negotiation", "enforcement", "reboot", "rollback"],
                            production_authorized=False)
-    return rows, stock, sorted(unique.values(), key=lambda c: (not c["maintenance_verified"], c["id"])), conflicts
+    def priority(plan):
+        return (not plan["maintenance_verified"], len(plan["changes"]), plan["family"], plan["id"])
+    return rows, stock, sorted(unique.values(), key=priority), conflicts

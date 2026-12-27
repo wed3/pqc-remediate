@@ -112,6 +112,8 @@ def repository(vendor, code, arch, suffix, cache, offline, work, now):
         signed, index = local/"InRelease", local/"Packages.xz"
         if not offline:
             fetch(url + "/InRelease", signed, 4*1024**2)
+        if signed.is_symlink() or index.is_symlink():
+            raise ValueError("unexpected cache link")
         if signed.stat().st_size > 4*1024**2:
             raise ValueError("oversized InRelease")
         meta = verify(signed, vendor["keyring"], stage)
@@ -125,9 +127,10 @@ def repository(vendor, code, arch, suffix, cache, offline, work, now):
         target = work/(prefix+name.replace("/", "_"))
         unpack(index, target, compressed, checksum(meta, name))
         shutil.copyfile(signed, work/(prefix+"InRelease"))
+        retrieved = int(signed.stat().st_mtime)
         if not offline:
             for file in (signed, index):
                 os.replace(file, cache/file.name)
         return dict(origin=meta["Origin"], suite=suite, component="main", signed_suite=meta["Suite"],
-                    url=root, issued=issued, expires=meta.get("Valid-Until"), authenticated=True,
+                    url=root, issued=issued, retrieved=retrieved, expires=meta.get("Valid-Until"), authenticated=True,
                     sha256=compressed[0]), target

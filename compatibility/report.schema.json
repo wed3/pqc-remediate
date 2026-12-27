@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Discovery report v1 (inventory only)",
+  "type": "object",
+  "required": ["schema", "coverage", "results", "fixture", "comparison"],
+  "properties": {
+    "schema": {"const": 1},
+    "fixture": {"type": "boolean"},
+    "comparison": {"type": "boolean"},
+    "coverage": {"$ref": "#/$defs/counts"},
+    "results": {"type": "array", "items": {
+      "type": "object",
+      "required": ["distro","release","arch","day","repositories","packages","stock","candidates","coverage","observations","history","authorization","action"],
+      "properties": {
+        "authorization": {"const":[]},
+        "coverage": {"$ref":"#/$defs/counts"},
+        "arch": {"enum":["amd64","arm64"]},
+        "stock": {"type":"object","additionalProperties":{"type":"string"}},
+        "observations": {"type":"object","required":["availability","ssh","tls","preference","enforcement","ssh_signature","tls_signature"]},
+        "history": {"type":"object","properties":{"production_authorized":{"const":false}}},
+        "packages": {"type":"array","items":{
+          "type":"object",
+          "required":["id","binary","architecture","source","version","size","relationships","sha256","repository","origin","component","issued","authenticated","maintenance","evidence"],
+          "properties":{"id":{"$ref":"#/$defs/hash"},"sha256":{"$ref":"#/$defs/hash"},"size":{"type":"integer","minimum":1},
+            "maintenance":{"type":"object","required":["status","suite_support","distribution","architecture","package","extended","eligible"],
+              "properties":{"status":{"enum":["supported","limited_support","end_of_life","archived","unknown"]}}}}
+        }},
+        "candidates":{"type":"array","items":{
+          "type":"object",
+          "required":["id","family","runtime_id","changes","tests","expected","probe","action","evidence","production_authorized","maintenance_verified"],
+          "properties":{
+            "production_authorized":{"const":false},
+            "id":{"$ref":"#/$defs/hash"},
+            "runtime_id":{"$ref":"#/$defs/hash"},
+            "evidence":{"enum":["confirmed","unverified","expired","conflicting","unsupported"]},
+            "changes":{"type":"array","minItems":1,"items":{"type":"object","required":["binary","before","after","sha256","package_ids","maintained"],"properties":{"sha256":{"$ref":"#/$defs/hash"},"package_ids":{"type":"array","minItems":1,"items":{"$ref":"#/$defs/hash"}}}}}
+          }
+        }}
+      }
+    }}
+  },
+  "$defs":{
+    "counts":{"type":"object","additionalProperties":{"type":"integer","minimum":0}},
+    "hash":{"type":"string","pattern":"^[a-f0-9]{64}$"}
+  }
+}

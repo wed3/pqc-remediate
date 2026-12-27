@@ -13,6 +13,7 @@ import time
 
 from candidates import scenarios, identifier
 from repositories import repository
+from report import action, classify
 
 
 ROOT = Path(__file__).resolve().parents[2] / "compatibility"
@@ -37,7 +38,7 @@ def discover(args, vendor, code, arch):
     day = datetime.datetime.fromtimestamp(now, datetime.timezone.utc).date().isoformat()
     ctx = dict(distro=vendor, release=code, arch=arch, day=day)
     result = dict(**ctx, version=definition["releases"][code]["version"], repositories=[],
-                  packages=[], candidates=[], conflicts=[], stock={}, history=history(ctx, now),
+                  packages=[], candidates=[], conflicts=[], stock={}, history={} if args.fixture else history(ctx, now),
                   authorization=[], observations={field: "unknown" for field in
                   ("ssh", "tls", "availability", "preference", "enforcement", "ssh_signature", "tls_signature")})
     cache = args.cache/vendor/code/arch
@@ -50,7 +51,7 @@ def discover(args, vendor, code, arch):
             try:
                 if args.fixture:
                     repo = dict(origin="synthetic", suite=code+suffix, component="main", authenticated=False,
-                                issued=now, url="https://fixture.invalid/repo")
+                                issued=now, retrieved=now, url="https://fixture.invalid/repo")
                     path = work/("fixture.invalid_repo_dists_"+code+suffix+"_main_binary-"+arch+"_Packages")
                     path.write_text((ROOT/"fixtures"/(suffix.lstrip("-") or "base")).read_text().replace("@ARCH@", arch))
                 else:
@@ -68,9 +69,20 @@ def discover(args, vendor, code, arch):
             return dict(result, errors=[dict(reason=reason(exc))], action="unknown")
         result["runtime_id"] = identifier(stock)
         result.update(packages=sorted(rows, key=lambda r: r["id"]), stock=stock, candidates=plans, conflicts=conflicts)
-        result["action"] = (plans[0]["action"] if plans else "blocked_dependency_conflict" if conflicts
-                            else "no_supported_path")
-        result["baseline_tests"] = ["measure availability", "test configuration_only if already_capable"]
+        # A binary-level observation is a lead only. Evidence on a plan
+        # separately requires matching the full transaction and runtime.
+        if result["history"]:
+            hist = result["history"]
+            for package in rows:
+                identity = hist["transaction"].get(package["binary"]+":"+arch)
+                if identity == dict(version=package["version"], sha256=package["sha256"]):
+                    package["historical_transaction_id"] = hist["id"]
+        for plan in plans:
+            classify(plan, ctx, stock, [] if args.fixture else OBSERVED, now)
+        result["action"] = action(plans, conflicts, result["observations"])
+        result["baseline_tests"] = dict(runtime_id=result["runtime_id"], action="unknown",
+                                        tests=["availability", "effective configuration", "SSH and TLS negotiation",
+                                               "test configuration_only if already_capable"])
         return result
 
 
@@ -117,25 +129,48 @@ def main():
     os.umask(0o077)
     previous = set()
     if args.previous:
-        previous = {p["id"] for row in json.loads(args.previous.read_text())["results"] for p in row["packages"]}
-    report = dict(schema=1, fixture=args.fixture, results=[])
-    print("Distribution | Arch | SSH | TLS | Action | Authenticated | Packages | Candidates | Blocked | Evidence | Authorized")
+        try:
+            if args.previous.stat().st_size > 32*1024**2:
+                parser.error("previous report too large")
+            old = json.loads(args.previous.read_text())
+            if old["schema"] != 1 or old["fixture"] != args.fixture:
+                parser.error("incompatible previous report")
+            previous = {p["id"] for row in old["results"] for p in row["packages"]}
+        except (OSError, KeyError, ValueError, TypeError):
+            parser.error("invalid previous discovery report")
+    report = dict(schema=1, fixture=args.fixture, comparison=bool(args.previous), results=[])
+    print("Distribution | Arch | SSH | TLS | Action | Authenticated | Packages | Candidates | Blocked | Evidence | Maintenance | Authorized")
     if args.fixture:
         print("Synthetic fixture, no authenticated packages or authorizations")
     for selection in matrix:
         result = discover(args, *selection)
         stats = result["coverage"] = summary(result)
         result["new_inventory_ids"] = sorted(p["id"] for p in result["packages"] if p["id"] not in previous)
+        stats["new_inventory"] = len(result["new_inventory_ids"])
+        result["lifecycle_findings"] = {p["id"]:p["maintenance"]["status"] for p in result["packages"]
+                                        if p["source"] in POLICY["families"] and not p["maintenance"]["eligible"]}
         report["results"].append(result)
+        maintenance = sorted({p["maintenance"]["status"] for p in result["packages"]
+                              if p["source"] in POLICY["families"]})
+        states = sorted({plan["evidence"] for plan in result["candidates"]})
         print(f'{selection[1]} | {selection[2]} | unknown | unknown | {result["action"]} | '
-              f'{stats["authenticated"]} | {stats["packages"]} | {stats["candidates"]} | {stats["lifecycle_blocks"]} | unverified | 0')
+              f'{stats["authenticated"]} | {stats["packages"]} | {stats["candidates"]} | {stats["lifecycle_blocks"]} | {",".join(states) or "unknown"} | {",".join(maintenance) or "unknown"} | 0')
         if result.get("errors"):
             print(result["errors"], file=sys.stderr)
         if os.getenv("GITHUB_ACTIONS") == "true":
             print("::notice::" + json.dumps(dict(target=selection, coverage=stats, errors=result.get("errors", []),
                   plans=[[c["family"], c["action"], len(c["changes"])] for c in result["candidates"]])))
+    report["coverage"] = {k: sum(r["coverage"][k] for r in report["results"]) for k in stats}
+    report["coverage"]["targets"] = len(report["results"])
+    report["coverage"]["complete"] = sum(not r.get("errors") for r in report["results"])
     if args.output:
-        args.output.write_text(json.dumps(report, indent=2, sort_keys=True)+"\n")
+        try:
+            with tempfile.NamedTemporaryFile("w", dir=args.output.parent, delete=False) as tmp:
+                json.dump(report, tmp, indent=2, sort_keys=True)
+                tmp.write("\n")
+            os.replace(tmp.name, args.output)
+        except OSError:
+            parser.error("cannot write discovery report")
     return int(any(row.get("errors") for row in report["results"]))
 
 

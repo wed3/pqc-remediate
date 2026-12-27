@@ -58,8 +58,8 @@ class Planner(unittest.TestCase):
         self.two = Cache(package())
         self.final = Cache(package(old="2"))
         # Synthetic supported transaction tests must not expire with the policy.
-        if self._testMethodName != "test_reviewed_bookworm_bundle":
-            g["maintenance"] = lambda pkg: [{"eligible": True}]
+        self.real_maintenance = g["maintenance"]
+        g["maintenance"] = lambda pkg: [{"eligible": True}]
         self.read_lab = g["lab_results"]
         records = [dict(distro="debian", codename="trixie", package=name + ":amd64",
                         version="2", sha256="a" * 64, supported=True,
@@ -79,6 +79,7 @@ class Planner(unittest.TestCase):
 
     def test_reviewed_bookworm_bundle(self):
         g = self.g
+        g["maintenance"] = self.real_maintenance
         self.assertEqual(json.loads(g["BUNDLED_JSON"]), [])
         records = json.loads((SCRIPT.parents[1]/"compatibility/history/bookworm.json").read_text())
         g["BUNDLED_JSON"] = json.dumps(records)
