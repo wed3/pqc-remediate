@@ -1,0 +1,118 @@
+"""Acquisition, boundary and dry-run preparation tests without network or credentials."""
+
+import copy
+import hashlib
+from pathlib import Path
+import tempfile
+import unittest
+
+from fetch import acquire
+from prepare import prepare, preview
+from review import digest
+import test_lab
+
+
+class Acquire(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.output = Path(self.temp.name) / "archives"
+        self.data = b"opaque ZIP fixture"
+        self.run = dict(repository=dict(full_name="wed3/pqc-remediate"),
+                        head_repository=dict(full_name="wed3/pqc-remediate"),
+                        path=".github/workflows/compatibility-testing.yml",
+                        status="completed", conclusion="success")
+        self.artifact = dict(id=1, name="lab-jammy-amd64", expired=False,
+                             size_in_bytes=len(self.data),
+                             digest="sha256:"+hashlib.sha256(self.data).hexdigest())
+        self.listing = dict(total_count=1, artifacts=[self.artifact])
+
+    def get(self, endpoint):
+        return self.listing if "/artifacts?" in endpoint else self.run
+
+    def fetch(self):
+        return acquire("123", self.output, self.get, lambda *a: self.data)
+
+    def test_opaque_acquisition(self):
+        self.assertEqual(len(self.fetch()), 1)
+        self.assertEqual((self.output / "1.zip").read_bytes(), self.data)
+
+    def test_no_repeated_writes(self):
+        self.fetch()
+        with self.assertRaises(ValueError):
+            self.fetch()
+
+    def test_hash_mismatch(self):
+        self.artifact["digest"] = "sha256:" + "0"*64
+        with self.assertRaises(ValueError):
+            self.fetch()
+        self.assertEqual(list(self.output.iterdir()), [])
+
+    def test_failed_foreign_or_wrong_workflow(self):
+        for key, value in (("conclusion", "failure"), ("path", "evil.yml"),
+                           ("head_repository", dict(full_name="evil/fork"))):
+            old = self.run[key]
+            self.run[key] = value
+            with self.assertRaises(ValueError):
+                self.fetch()
+            self.run[key] = old
+
+    def test_listing_bounds_and_duplicate(self):
+        for listing in (dict(total_count=101, artifacts=[]),
+                        dict(total_count=2, artifacts=[self.artifact]*2)):
+            self.listing = listing
+            with self.assertRaises(ValueError):
+                self.fetch()
+
+    def test_input_not_a_command(self):
+        for name in ("../123", "123;echo", "0", "1"*100):
+            with self.assertRaises(ValueError):
+                acquire(name, self.output, lambda *a: self.fail("API called"))
+
+
+class Prepare(unittest.TestCase):
+    def setUp(self):
+        fixture = test_lab.Records()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.r = fixture.r
+        self.item = dict(record=self.r)
+        self.row = dict(id=digest(self.r), category="awaiting_reproduction", provenance="verified")
+        self.report = dict(observations=[self.row])
+
+    def test_no_empty_pr(self):
+        result = prepare([], dict(observations=[]))
+        self.assertEqual(result["proposals"], [])
+        self.assertIn("No verified", preview(result))
+
+    def test_deduplication(self):
+        self.report["observations"] *= 2
+        result = prepare([self.item]*2, self.report)
+        self.assertEqual(len(result["reproduction_requests"]), 1)
+        self.assertFalse(result["writer_enabled"])
+        self.assertEqual(result["proposals"], [])
+        self.assertEqual(prepare([self.item]*2, self.report), result)
+        self.assertIn("No PR created", preview(result))
+
+    def test_unverified_not_staged(self):
+        self.row["provenance"] = "unverified"
+        self.assertEqual(prepare([self.item], self.report)["reproduction_requests"], [])
+
+    def test_fixture_not_staged(self):
+        self.r["synthetic"] = True
+        self.row["id"] = digest(self.r)
+        self.assertEqual(prepare([self.item], self.report)["reproduction_requests"], [])
+
+    def test_limit(self):
+        items, rows = [], []
+        for i in range(5):
+            record = copy.deepcopy(self.r)
+            record["scenario"]["transaction"] = str(i)*64
+            items.append(dict(record=record))
+            rows.append(dict(self.row, id=digest(record)))
+        result = prepare(items, dict(observations=rows))
+        self.assertEqual((len(result["reproduction_requests"]), result["deferred"]), (2, 3))
+
+
+if __name__ == "__main__":
+    unittest.main()

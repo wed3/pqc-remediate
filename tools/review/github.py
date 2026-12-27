@@ -1,0 +1,40 @@
+"""Bounded GitHub reads; credentials stay in the acquiring process environment."""
+
+import json
+import selectors
+import subprocess
+import time
+
+REPO = "wed3/pqc-remediate"
+
+
+def read(endpoint, limit=2 * 1024**2, timeout=45):
+    process = subprocess.Popen(["gh", "api", "--hostname", "github.com", f"repos/{REPO}/{endpoint}"],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    data = bytearray()
+    deadline = time.monotonic() + timeout
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not selector.select(remaining):
+                    raise ValueError("GitHub read timeout")
+                chunk = process.stdout.read1(min(65536, limit + 1 - len(data)))
+                if not chunk:
+                    break
+                data.extend(chunk)
+                if len(data) > limit:
+                    raise ValueError("GitHub response budget exceeded")
+        if process.wait(timeout=max(0.1, deadline - time.monotonic())):
+            raise ValueError("GitHub read failed")
+        return bytes(data)
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait()
+        process.stdout.close()
+
+
+def api(endpoint):
+    return json.loads(read(endpoint))

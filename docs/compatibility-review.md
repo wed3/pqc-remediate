@@ -60,3 +60,24 @@ maintenance, with zero proposals. This was an offline re-review of existing
 measurements at `954c5603a70b29291733debd2065e76aefc38eb3`, not a new lab run
 or verification of the claimed twelve independent experiments. Provenance
 remains incomplete. No production SSH remediation was authorized by this review.
+
+## Review automation
+
+The Evidence review workflow accepts a manual compatibility run ID, checks weekly,
+and follows successful compatibility runs on main. Workflow-run events from forks
+and development refs are ignored. The checkout uses main for workflow-run events;
+manual development tests use their selected repository commit. Actions are pinned
+to immutable revisions. Acquisition verifies opaque ZIP sizes and API digests
+before processing. Metadata reads are bounded and time limited. Credentials are
+absent from offline review and never saved in artifacts.
+
+The job has only contents/read and actions/read. There is no writer job and no
+pull-requests/write, actions/write or contents/write permission. Preparation
+recomputes original records, stages at most two unique exact-transaction requests,
+and emits a PR preview only in dry-run mode. Empty, copied, unverified and synthetic
+results cannot create a proposal. Enabling a future writer requires separate
+trusted code and permission review, strict request validation and independent
+reproduction; importing an artifact must never grant a write capability. No
+workflow automatically approves, merges, publishes or changes the evidence bundle.
+A missing read permission or expired archive fails acquisition visibly; existing
+offline findings remain usable. Schedules take effect only on the default branch.

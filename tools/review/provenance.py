@@ -1,21 +1,16 @@
 """Independent, opt-in GitHub API reads. Imported metadata never establishes trust."""
 
-import json
+import datetime as dt
 import re
 import subprocess
+from github import REPO, api
 
-REPO = "wed3/pqc-remediate"
 WORKFLOW = ".github/workflows/compatibility-testing.yml"
 TRUSTED_REF = "main"
 
 
-def api(endpoint):
-    result = subprocess.run(["gh", "api", "--hostname", "github.com", f"repos/{REPO}/{endpoint}"],
-                            check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            timeout=30)
-    if len(result.stdout) > 2 * 1024**2:
-        raise ValueError("oversized GitHub metadata")
-    return json.loads(result.stdout)
+def timestamp(value):
+    return int(dt.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp())
 
 
 def check(record, archive, get=api):
@@ -39,6 +34,9 @@ def check(record, archive, get=api):
             and run["head_sha"] == record["commit"]
             and run["status"] == "completed" and run["conclusion"] == "success"
             and record.get("run_attempt") == attempt
+            and timestamp(run["run_started_at"]) <= record["timestamp"]
+            <= timestamp(artifact["created_at"]) <= timestamp(run["updated_at"])
+            and timestamp(run["run_started_at"]) <= timestamp(artifact["created_at"])
             and artifact["workflow_run"]["id"] == int(run_id)
             and artifact["workflow_run"]["head_sha"] == record["commit"]
             and artifact["expired"] is False

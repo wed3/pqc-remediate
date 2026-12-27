@@ -159,13 +159,14 @@ class Review(unittest.TestCase):
 
 class Provenance(unittest.TestCase):
     def setUp(self):
-        self.r = dict(workflow="123", commit="a"*40, run_attempt=1)
+        self.r = dict(workflow="123", commit="a"*40, run_attempt=1, timestamp=1)
         self.archive = dict(name="456.zip", sha256="b"*64)
         self.run = dict(repository=dict(full_name=REPO), head_repository=dict(full_name=REPO),
                         path=WORKFLOW, head_branch="main", event="schedule", head_sha="a"*40,
-                        status="completed", conclusion="success", run_attempt=1)
+                        status="completed", conclusion="success", run_attempt=1,
+                        run_started_at="1970-01-01T00:00:00Z", updated_at="1970-01-01T00:00:03Z")
         self.artifact = dict(workflow_run=dict(id=123, head_sha="a"*40), expired=False,
-                             digest="sha256:"+"b"*64)
+                             digest="sha256:"+"b"*64, created_at="1970-01-01T00:00:02Z")
         self.jobs = dict(total_count=2, jobs=[dict(name=n, conclusion="success", status="completed",
                          run_id=123, head_sha="a"*40) for n in ("report", "laboratory (debian)")])
 
