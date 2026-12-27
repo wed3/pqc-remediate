@@ -16,3 +16,9 @@ https://www.debian.org/releases/bookworm/
 https://www.debian.org/releases/trixie/
 https://ubuntu.com/security/esm
 https://www.debian.org/security/2026/
+https://security-tracker.debian.org/tracker/CVE-2026-3497
+https://security-tracker.debian.org/tracker/CVE-2026-35386
+https://security-tracker.debian.org/tracker/CVE-2026-35414
+https://security-tracker.debian.org/tracker/CVE-2026-35385
+https://security-tracker.debian.org/tracker/CVE-2026-35387
+https://security-tracker.debian.org/tracker/CVE-2026-35388
