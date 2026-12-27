@@ -35,7 +35,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           # Never check out a workflow_run head or anything named by imported data.
-          ref: ${{ github.event_name == 'workflow_run' && 'main' || github.sha }}
+          ref: ${{ github.workflow_sha }}
           persist-credentials: false
       - name: Prepare reviewer
         run: |

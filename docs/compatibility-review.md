@@ -65,8 +65,8 @@ remains incomplete. No production SSH remediation was authorized by this review.
 
 The Evidence review workflow accepts a manual compatibility run ID, checks weekly,
 and follows successful compatibility runs on main. Workflow-run events from forks
-and development refs are ignored. The checkout uses main for workflow-run events;
-manual development tests use their selected repository commit. Actions are pinned
+and development refs are ignored. The checkout uses the immutable workflow-definition SHA from main for
+workflow-run events; manual development tests use their selected workflow commit. Actions are pinned
 to immutable revisions. Acquisition verifies opaque ZIP sizes and API digests
 before processing. Metadata reads are bounded and time limited. Credentials are
 absent from offline review and never saved in artifacts.
