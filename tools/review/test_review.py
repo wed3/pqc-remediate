@@ -70,7 +70,9 @@ class Review(unittest.TestCase):
 
     def test_conflicting(self):
         other = copy.deepcopy(self.r)
-        other["limitations"].append("changed")
+        for k in "ABCD":
+            other[k]["ssh"] = sample(S, X)
+        other["outcomes"] = outcomes(other)
         report = review([self.item(), self.item(other)], NOW)
         self.assertEqual(report["counts"]["conflicting"], 2)
 
@@ -96,6 +98,7 @@ class Review(unittest.TestCase):
         second["workflow"] = "12345"
         report = review([self.item(), self.item(second)], NOW, True, lambda *a: [])
         self.assertEqual(report["proposals"], 0)
+        self.assertEqual(report["unique_observations"], 1)
         self.assertFalse(any(r["independent_corroboration"] for r in report["observations"]))
 
     def test_deterministic(self):
@@ -260,3 +263,25 @@ class Historical(unittest.TestCase):
         b["outcomes"] = outcomes(b)
         report = review([dict(name="a", record=a, archive=None), dict(name="b", record=b, archive=None)], NOW)
         self.assertEqual(report["counts"]["conflicting"], 2)
+
+class Labels(unittest.TestCase):
+    def test_timestamp_only_copy_is_one_report(self):
+        fixture = test_lab.Records()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        second = copy.deepcopy(fixture.r)
+        second["timestamp"] += 5
+        second["expires"] += 5
+        report = review([dict(name="a", record=fixture.r, archive=None),
+                         dict(name="b", record=second, archive=None)], NOW+10)
+        self.assertEqual((report["unique_observations"], report["duplicates"]), (1,1))
+
+    def test_suspended_backports_never_pass_current_lifecycle(self):
+        from review import lifecycle
+        fixture = test_lab.Records()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        s = copy.deepcopy(fixture.r["scenario"])
+        s.update(distro="debian12", release="bookworm")
+        s["changes"]["openssl"]["sources"][0]["suite"] = "bookworm-backports"
+        self.assertFalse(lifecycle(s, NOW))

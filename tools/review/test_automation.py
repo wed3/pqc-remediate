@@ -128,3 +128,23 @@ class Reproduction(unittest.TestCase):
                 match(s, [dict(s, **{key:value})])
         with self.assertRaises(ValueError):
             match(s, [s, s])
+
+class ProductionIsolation(unittest.TestCase):
+    def test_review_never_writes_production_inputs_or_imported_code(self):
+        import subprocess
+        import sys
+        root = Path(__file__).resolve().parents[2]
+        protected = [root / "linux/pqc-check.sh", root / "linux/evidence.schema.json",
+                     root / "compatibility/distributions.json"]
+        before = {p: (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns) for p in protected}
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "input"
+            source.mkdir()
+            (source / "payload.py").write_text("raise SystemExit('must not execute')")
+            result = subprocess.run([sys.executable, "-B", str(root / "tools/review/review.py"),
+                                     "--input", str(source), "--output", str(Path(tmp) / "output")],
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 2)
+            self.assertNotIn("must not execute", result.stderr)
+        self.assertEqual(before, {p: (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns)
+                                  for p in protected})

@@ -134,3 +134,12 @@ Runtime mappings and image identities are recorded. These tests are amd64;
 arm64 containers in the compatibility lab do not establish arm64 VM acceptance.
 An arm64 VM harness would need native aarch64 QEMU/UEFI images and matching
 firmware or explicitly labelled emulation. It is not implemented or claimed.
+
+Apache, HAProxy and Caddy are optional lab endpoints when their distribution
+packages are available. Missing packages and failed starts are labelled untested;
+the lab does not add a third-party package repository. These services remain
+read-only/manual in the product. Process mappings establish observed OpenSSL
+libraries where present. Caddy build information records the Go version when
+available, but absence of a mapped libssl does not itself prove a Go TLS
+implementation. Its handshake must be checked independently; custom builds and
+provider modules remain unverified.

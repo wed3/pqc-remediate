@@ -43,7 +43,9 @@ def main():
     prepared = prepare(items, report)
     (args.output / "requests.json").write_text(json.dumps(prepared, indent=2))
     # Strip API credentials before starting discovery, containers or guests.
-    environment = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
+    environment = {k: v for k, v in os.environ.items() if k in (
+        "PATH", "HOME", "USER", "LANG", "LC_ALL", "TMPDIR", "CI", "GITHUB_ACTIONS", "GITHUB_SHA",
+        "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_OUTPUT", "GITHUB_STEP_SUMMARY", "PQC_VM_STATE")}
     results = []
     for i, request in enumerate(prepared["reproduction_requests"]):
         code = {"debian12": ("debian", "bookworm"), "debian13": ("debian", "trixie"),

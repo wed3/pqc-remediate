@@ -91,3 +91,12 @@ credentials to guests. No imported scenario is executed. Current zero-gain
 observations produce no VMs. Independent reproduction and CLI recovery remain
 requirements for promotion. The development reviewer has a bounded feature-push
 trigger because GitHub cannot dispatch a new workflow before it reaches main.
+
+Reacquisition of the ten retained per-platform archives from run 52168565241
+verified every API archive digest. The 73 source records represent 72 distinct
+reports after collapsing one timestamp-only repeated lifecycle refusal: 20
+lifecycle-blocked, 38 already capable, 14 configuration-only and zero proposals.
+A copied result with a changed run/time label remains one report; the earliest
+expiry is retained. These are historical results, not new experiments. The
+reviewer recognizes the explicitly recorded v0.1.2 measurement-code digest for
+historical validation; this does not establish provenance or extend lifecycle.

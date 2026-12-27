@@ -128,13 +128,26 @@ def promotion_gaps(record):
 
 
 def review(items, now, verify=False, verifier=provenance.check):
-    rows, records = {}, {}
+    rows, records, measurements = {}, {}, {}
     for item in items:
         key = digest(item["record"])
         if key in rows:
             rows[key]["sources"].append(item["name"])
             continue
-        rows[key] = inspect(item, now, verify, verifier)
+        inspected = inspect(item, now, verify, verifier)
+        # Changing only run/time labels cannot turn a copy into fresh evidence.
+        semantic = digest({k: v for k, v in item["record"].items()
+                           if k not in ("workflow", "run_attempt", "timestamp", "expires", "limitations")})
+        if inspected["category"] != "invalid" and semantic in measurements:
+            original = rows[measurements[semantic]]
+            original["sources"].append(item["name"])
+            original["expires"] = min(original["expires"], inspected["expires"])
+            if inspected["category"] == "expired":
+                original["category"] = "expired"
+            continue
+        rows[key] = inspected
+        if inspected["category"] != "invalid":
+            measurements[semantic] = key
         records[key] = item["record"]
     identities = defaultdict(list)
     for row in rows.values():

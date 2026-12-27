@@ -39,8 +39,14 @@ def main():
             run("docker", "exec", "-e", "DEBIAN_FRONTEND=noninteractive", cid, "sh", "-ec",
                 "printf '#!/bin/sh\\nexit 101\\n' >/usr/sbin/policy-rc.d; chmod 755 /usr/sbin/policy-rc.d; "
                 "apt-get -o APT::Update::Error-Mode=any update -qq; "
-                "apt-get install -y --no-install-recommends python3 openssh-client openssh-server nginx openssl curl ca-certificates gnutls-bin apache2 haproxy caddy",
+                "apt-get install -y --no-install-recommends python3 openssh-client openssh-server nginx openssl curl ca-certificates gnutls-bin",
                 stdout=sp.DEVNULL)
+            if name == "server":
+                run("docker", "exec", "-e", "DEBIAN_FRONTEND=noninteractive", cid, "sh", "-ec",
+                    'for package in apache2 haproxy caddy; do '
+                    'if apt-cache show "$package" >/dev/null 2>&1; then '
+                    'apt-get install -y --no-install-recommends "$package"; fi; done',
+                    stdout=sp.DEVNULL)
             return cid
 
         server = start(args.server, "server")

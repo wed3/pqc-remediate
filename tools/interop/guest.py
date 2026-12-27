@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess as sp
 import sys
 import time
@@ -112,13 +113,14 @@ def extra_servers():
     """Only generated isolated profiles; product support for these remains read-only."""
     statuses = {}
     # Each optional endpoint is separately reported; absence never implies support.
-    command("a2enmod", "ssl", check=True)
+    if shutil.which("a2enmod"):
+        command("a2enmod", "ssl", check=True)
     Path("apache.conf").write_text("ServerRoot /etc/apache2\nPidFile /lab/apache.pid\n"
         "IncludeOptional mods-enabled/*.load\nIncludeOptional mods-enabled/*.conf\n"
         "Listen 8444\nUser www-data\nGroup www-data\nServerName server\nErrorLog /lab/apache.log\n"
         "<VirtualHost *:8444>\nSSLEngine on\nSSLProtocol -all +TLSv1.3\n"
         "SSLCertificateFile /lab/server.pem\nSSLCertificateKeyFile /lab/server.key\n"
-        "DocumentRoot /var/www/html\n</VirtualHost>\n")
+        "DocumentRoot /var/www/html\n<Directory /var/www/html>\nRequire all granted\n</Directory>\n</VirtualHost>\n")
     Path("haproxy.pem").write_text(Path("server.pem").read_text()+Path("server.key").read_text())
     Path("haproxy.pem").chmod(0o600)
     Path("haproxy.cfg").write_text("global\n  maxconn 64\ndefaults\n  mode http\n"
@@ -147,7 +149,8 @@ def client():
                                  ("classical_only", 2224), ("restricted", 2225))}
     assert matrix["classical_only"]["default"]["kex"] == CLASSIC
     assert matrix["restricted"]["default"]["kex"] == CLASSIC
-    assert matrix["strict"]["classical"]["status"] in ("rejected", "failed")
+    assert matrix["strict"]["classical"]["status"] == "rejected"
+    assert all(probes["default"]["status"] == "authenticated" for probes in matrix.values())
     assert all(p["status"] != "failed" for k, probes in matrix.items() if k != "strict" for p in probes.values())
     extra = json.loads(Path("server-capabilities.json").read_text())
     result = dict(ssh=matrix, tls=tls(), extra_tls={name: tls(info["port"]) if info["status"] == "running"
