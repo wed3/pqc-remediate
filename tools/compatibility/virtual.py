@@ -15,9 +15,11 @@ host.IMAGES["ubuntu2204"] = ("cloud-images.ubuntu.com/jammy/current", "jammy-ser
 
 def persistent(result, reboot):
     return (
-        result["C"]["ssh"] == reboot["ssh"]
-        and result["C"]["tls"] == reboot["tls"]
+        result.get("C", result["D"])["ssh"] == reboot["ssh"]
+        and result.get("C", result["D"])["tls"] == reboot["tls"]
         and reboot["state"] == result.get("after", result["before"])
+        and reboot["boot"] != result["boot"]
+        and reboot["profile"] == result["profile"]
         and "deleted" not in str(reboot["services"])
     )
 
@@ -26,7 +28,9 @@ def virtual(s, args):
     require(os.getuid() != 0 and __debug__ and not host.STATE.is_symlink(), "unprivileged VM host required")
     host.STATE.mkdir(parents=True, mode=0o700, exist_ok=True)
     acceleration = host.backend()
-    result = dict(status="infrastructure_failure", environment=acceleration, reason="VM provisioning failed")
+    result = dict(
+        status="infrastructure_failure", environment=acceleration, reason="VM provisioning failed"
+    )
 
     def exercise(g, args, distro, report, out):
         try:
@@ -109,15 +113,17 @@ def virtual(s, args):
             report["stage"] = "reboot"
             g.halt(reboot=True)
             g.boot("trial.img")
-            reboot = read("print(json.dumps(dict(probe(True),state=state(),services=services())))")
+            reboot = read(
+                "print(json.dumps(dict(probe(True,replay=True),state=state(),services=services(),profile=fingerprint(),boot=Path('/proc/sys/kernel/random/boot_id').read_text().strip())))"
+            )
             result["reboot"] = reboot
-            result["idempotent"] = persistent(result, reboot)
-            require(result["idempotent"], "persistence failed")
+            result["persistent"] = persistent(result, reboot)
+            require(result["persistent"], "persistence failed")
         report["stage"] = "restore"
         g.halt()
         overlay("restore.img")
         require(read("print(json.dumps(state()))") == baseline, "snapshot state mismatch")
-        remote("systemctl is-active nginx ssh")
+        remote("test ! -e /lab/applied && systemctl is-active nginx && systemctl is-active ssh")
         result["snapshot_restored"] = True
         report["status"] = "PASSED"
 

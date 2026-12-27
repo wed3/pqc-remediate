@@ -17,11 +17,16 @@ def call(*args, timeout=120, **kw):
     return sp.run(args, text=True, check=True, timeout=timeout, **kw)
 
 
-def container(s, keep):
+def resolve_image(s):
     name = s["distro"]
     vendor = "debian" if name.startswith("debian") else "ubuntu"
     image = vendor + ":" + POLICY["vendors"][vendor]["releases"][s["release"]]["version"]
     require(ARCH == s["arch"], "native target required")
+    call("docker", "pull", "--quiet", image, stdout=sp.PIPE, timeout=300)
+    return call("docker", "image", "inspect", "--format", "{{.Id}}", image, stdout=sp.PIPE).stdout.strip()
+
+
+def container(s, keep, image):
     cid = call(
         "docker",
         "run",
@@ -92,7 +97,7 @@ def container(s, keep):
 
 def main():
     from observations import finalize, summary
-    from evidence import recent, validate
+    from evidence import recent, validate, code_hash
 
     parser = options()
     parser.add_argument("--keep-failed", action="store_true")
@@ -110,7 +115,7 @@ def main():
     now = int(time.time())
     rows = []
     for s in scenarios:
-        if not s["eligible"]:
+        if not s["eligible"] and s["family"] != "configuration":
             result = dict(
                 status="blocked_security_lifecycle",
                 reason=",".join(
@@ -124,9 +129,9 @@ def main():
                     )
                 ),
             )
-        elif args.incremental and not args.vm and recent(args.incremental, s, now):
-            result = dict(status="deferred", reason="recent matching container observation; no retest")
-        elif s["arch"] != ARCH or (args.baseline == "cloud" and not args.vm) or (args.vm and ARCH != "amd64"):
+        elif (
+            s["arch"] != ARCH or (args.baseline == "cloud" and not args.vm) or (args.vm and ARCH != "amd64")
+        ):
             result = dict(status="unavailable_packages", reason="requires native runner or cloud VM")
         else:
             try:
@@ -135,7 +140,11 @@ def main():
 
                     result = virtual(s, args)
                 else:
-                    result = container(s, args.keep_failed)
+                    image = resolve_image(s)
+                    if args.incremental and recent(args.incremental, s, now, image):
+                        result = dict(status="deferred", reason="recent container measurement, no retest")
+                    else:
+                        result = container(s, args.keep_failed, image)
             except sp.CalledProcessError as exc:
                 result = dict(
                     status="infrastructure_failure",
@@ -145,16 +154,23 @@ def main():
             except Exception as exc:
                 result = dict(status="infrastructure_failure", reason=str(exc)[:250])
         row = finalize(s, result, commit, ARCH, now)
+        row["code_hash"] = code_hash()
         validate(row, now)
         if args.incremental and not args.vm and row["status"] == "measured":
             args.incremental.mkdir(parents=True, exist_ok=True)
-            (args.incremental / (s["id"] + ".json")).write_text(json.dumps(row, sort_keys=True))
+            require(not args.incremental.is_symlink(), "unsafe cache")
+            import tempfile
+
+            with tempfile.NamedTemporaryFile(mode="w", dir=args.incremental, delete=False) as temp:
+                json.dump(row, temp, sort_keys=True)
+            os.replace(temp.name, args.incremental / (s["id"] + ".json"))
         rows.append(row)
         (args.output / (s["id"] + ".json")).write_text(json.dumps(row, sort_keys=True, indent=2))
     summary(rows, args.output)
     return int(
         any(
-            r["status"] not in ("measured", "control", "blocked_security_lifecycle", "deferred") for r in rows
+            r["status"] not in ("measured", "control", "blocked_security_lifecycle", "deferred")
+            for r in rows
         )
     )
 

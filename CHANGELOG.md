@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+* Added [isolated APT compatibility testing](docs/compatibility-testing.md)
+  for package changes and SSH and TLS configuration controls.
+
 * Suspended the Debian 12 OpenSSH backport and its scheduled renewal.
   [Security review and guidance for v0.1.0](docs/security/bookworm-backports.md).
 * Require continued security maintenance independently of package signatures

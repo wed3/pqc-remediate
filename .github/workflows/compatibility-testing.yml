@@ -64,6 +64,7 @@ jobs:
     needs: select
     strategy:
       fail-fast: false
+      max-parallel: 6
       matrix:
         include: ${{ fromJSON(needs.select.outputs.matrix) }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
@@ -91,7 +92,7 @@ jobs:
           python3 -B tools/discovery/discover.py --distro "$DISTRO" --release "$RELEASE" --arch "$ARCH" \
             --cache "$RUNNER_TEMP/indexes" --keyrings keys --output discovery.json
       - name: Install QEMU on ephemeral runner
-        if: matrix.arch == 'amd64' && (inputs.vm || (github.event_name == 'push' && matrix.release == 'trixie'))
+        if: matrix.arch == 'amd64' && (inputs.vm || (github.event_name == 'push' && matrix.release == 'trixie') || github.event.schedule == '15 6 1 * *')
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils xorriso
@@ -105,23 +106,30 @@ jobs:
       - name: Test in disposable guests
         env:
           INCREMENTAL: ${{ inputs.incremental || github.event.schedule == '15 5 * * 2' }}
-          VM: ${{ matrix.arch == 'amd64' && (inputs.vm || (github.event_name == 'push' && matrix.release == 'trixie')) }}
-          BASELINE: ${{ inputs.baseline || 'services' }}
+          VM: ${{ matrix.arch == 'amd64' && (inputs.vm || (github.event_name == 'push' && matrix.release == 'trixie') || github.event.schedule == '15 6 1 * *') }}
+          BASELINE: ${{ inputs.baseline }}
+          FULL: ${{ github.event_name == 'push' || github.event.schedule == '15 6 1 * *' }}
           SCENARIO: ${{ inputs.scenario }}
         run: |
           python3 -m venv checks
           checks/bin/pip install jsonschema==4.23.0
-          args=(--baseline "$BASELINE" --scenario-id "$SCENARIO" --allow-empty)
-          if [[ $INCREMENTAL == true ]]; then args+=(--incremental recent); fi
-          if [[ $BASELINE != cloud ]]; then
-            checks/bin/python -B tools/compatibility/execute.py "${args[@]}"
-          fi
-          if [[ $VM == true ]]; then
-            export PATH="/usr/bin:$PATH"
-            checks/bin/python -B tools/compatibility/execute.py "${args[@]}" --vm --output observations/virtual
-          fi
+          baselines=("${BASELINE:-services}")
+          if [[ $FULL == true ]]; then baselines=(services minimal previous updated); fi
+          if [[ $VM == true && $FULL == true ]]; then baselines+=(cloud); fi
+          rc=0
+          for name in "${baselines[@]}"; do
+            args=(--baseline "$name" --scenario-id "$SCENARIO" --allow-empty)
+            if [[ $INCREMENTAL == true ]]; then args+=(--incremental recent); fi
+            if [[ $name != cloud ]]; then
+              checks/bin/python -B tools/compatibility/execute.py "${args[@]}" --output "observations/$name" || rc=1
+            fi
+            if [[ $VM == true && ( $name == cloud || $name == services || $FULL != true ) ]]; then
+              PATH="/usr/bin:$PATH" checks/bin/python -B tools/compatibility/execute.py "${args[@]}" --vm --output "observations/virtual/$name" || rc=1
+            fi
+          done
+          exit "$rc"
       - if: always()
-        run: for f in observations/{,virtual/}summary.md; do if test -f "$f"; then cat "$f" >> "$GITHUB_STEP_SUMMARY"; fi; done
+        run: find observations -name summary.md -exec cat {} + >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -131,3 +139,29 @@ jobs:
             observations/
           retention-days: 30
           if-no-files-found: error
+
+  report:
+    needs: laboratory
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: lab-*
+          path: results
+      - run: |
+          python3 -m venv checks
+          checks/bin/pip install jsonschema==4.23.0
+          checks/bin/python -B tools/compatibility/combine.py
+      - if: always()
+        run: if test -f summary.md; then cat summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: consolidated
+          path: summary.*
+          retention-days: 30

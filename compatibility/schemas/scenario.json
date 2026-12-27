@@ -14,13 +14,13 @@
     "arch":{"enum":["amd64","arm64"]},
     "baseline":{"enum":["minimal","services","previous","updated","cloud"]},
     "stock":{"type":"object","minProperties":1,"additionalProperties":{"type":"string"}},
-    "changes":{"type":"object","minProperties":1,"maxProperties":128,"additionalProperties":{
+    "changes":{"type":"object","minProperties":0,"maxProperties":128,"additionalProperties":{
       "type":"object","additionalProperties":false,"required":["before","after","sha256","sources"],
       "properties":{"before":{"type":["string","null"]},"after":{"type":"string"},"sha256":{"$ref":"#/$defs/hash"},
         "sources":{"type":"array","minItems":1,"items":{"type":"object","required":["suite","status","eligible"]}}}
     }},
     "eligible":{"type":"boolean"},
-    "family":{"enum":["openssh","openssl"]},
+    "family":{"enum":["openssh","openssl","configuration"]},
     "repositories":{"type":"object","additionalProperties":{"type":"object","required":["url","origin","suite","signed_suite","sha256","authenticated"],"properties":{"sha256":{"$ref":"#/$defs/hash"},"authenticated":{"const":true}}}},
     "runtime":{"type":"array","items":{"type":"string"}},
     "tests":{"type":"array","items":{"type":"string"}},

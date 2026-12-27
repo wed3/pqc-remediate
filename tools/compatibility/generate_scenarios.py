@@ -28,7 +28,9 @@ def load(path):
         require(len(items) == len(dict(items)), "duplicate key")
         return dict(items)
 
-    require(path.stat().st_size <= 32 * 1024**2, "oversized input")
+    require(
+        path.is_file() and not path.is_symlink() and path.stat().st_size <= 32 * 1024**2, "oversized input"
+    )
     return json.loads(path.read_bytes(), object_pairs_hook=unique)
 
 
@@ -70,9 +72,11 @@ def generate(report, baseline="services", today=None):
         require(len(repos) == len(POLICY["suites"]) == len(row["repositories"]), "incomplete repositories")
         packages = {p["id"]: p for p in row["packages"]}
         require(len(packages) == len(row["packages"]), "duplicate package")
-        for plan in row["candidates"]:
+        controls = baseline in ("cloud", "updated")
+        plans = [dict(family="configuration", changes=[])] if controls else row["candidates"]
+        for plan in plans:
             family = plan["family"]
-            definition = POLICY["families"][family]
+            definition = None if controls else POLICY["families"][family]
             changes = {}
             selected = []
             for change in plan["changes"]:
@@ -91,6 +95,9 @@ def generate(report, baseline="services", today=None):
                     require(
                         key == identifier([v, c, a, suite, n, b, h])
                         and p["binary"] == n
+                        and p.get("arch", a) == a
+                        and p.get("release", c) == c
+                        and p.get("distro", v) == v
                         and p["version"] == b
                         and p["sha256"] == h
                         and p["authenticated"] is True
@@ -99,18 +106,21 @@ def generate(report, baseline="services", today=None):
                         and p["origin"] == repos[suite]["origin"],
                         "invalid provenance",
                     )
-                    status = assess_support(POLICY, v, c, a, suite, "main", p["source"], n, today.isoformat())
+                    status = assess_support(
+                        POLICY, v, c, a, suite, "main", p["source"], n, today.isoformat()
+                    )
                     sources.append(status)
                 changes[n] = dict(before=stock.get(n), after=b, sha256=h, sources=sources)
                 selected.append((n, b, h))
             tid = identifier([v, c, a, stock, sorted(selected)])
             require(
-                plan["id"] == tid
+                controls
+                or plan["id"] == tid
                 and plan["runtime_id"] == identifier(stock)
                 and set(changes).intersection(definition["binaries"]),
                 "transaction drift",
             )
-            eligible = all(s["eligible"] for x in changes.values() for s in x["sources"])
+            eligible = not controls and all(s["eligible"] for x in changes.values() for s in x["sources"])
             sid = identifier([tid, baseline])
             scenario = dict(
                 schema=1,

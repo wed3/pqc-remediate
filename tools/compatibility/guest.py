@@ -70,9 +70,9 @@ def verified(cache, s, policy, arch):
             check(
                 suites
                 and all(
-                    assess_support(policy, vendor, s["release"], arch, suite, "main", v.source_name, n, day)[
-                        "eligible"
-                    ]
+                    assess_support(
+                        policy, vendor, s["release"], arch, suite, "main", v.source_name, n, day
+                    )["eligible"]
                     for suite in suites
                 ),
                 "unsupported lifecycle or suite",
@@ -82,14 +82,53 @@ def verified(cache, s, policy, arch):
 
 
 def services():
-    from measure import mapped
+    from measure import mapped, owner
+
+    run("sshd", "-t")
+    run("nginx", "-t")
 
     result = {}
     for unit in ("ssh", "nginx"):
         run("systemctl", "is-active", unit)
         pid = output("systemctl", "show", "-p", "MainPID", "--value", unit)
-        result[unit] = mapped(pid)
+        paths = mapped(pid)
+        check(paths or unit == "ssh", "missing live TLS libraries")
+        result[unit] = {path: owner(path.removesuffix(" (deleted)")) for path in paths}
+        check(all(x in ("libssl3", "libssl3t64") for x in result[unit].values()), "unexpected live library")
     return result
+
+
+def fingerprint():
+    return {
+        str(p): [p.stat().st_ino, p.stat().st_mtime_ns, hashlib.sha256(p.read_bytes()).hexdigest()]
+        for directory in ("/lab/applied", "/etc/ssh", "/etc/nginx", "/var/backups/pqc-check")
+        for p in Path(directory).rglob("*")
+        if p.is_file() and not p.is_symlink()
+    }
+
+
+def stable():
+    return dict(
+        packages=state(),
+        files=fingerprint(),
+        services=services(),
+        units=output("systemctl", "show", "ssh", "nginx", "-p", "InvocationID"),
+        dpkg=Path("/var/log/dpkg.log").stat().st_size,
+    )
+
+
+def repeat(r, cmd):
+    # Reapply exact package targets and the isolated server profile in the trial overlay.
+    first = probe(True, saved=True)
+    before = stable()
+    if cmd:
+        simulate(output(*cmd, "-s"), {})
+        run(*cmd, "--no-download")
+    second = probe(True, saved=True)
+    r["idempotent"] = before == stable() and first == second == r.get("C", r["D"])
+    check(r["idempotent"], "repeat changed lab state")
+    r["profile"] = fingerprint()
+    r["boot"] = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
 
 
 def lab(s, r):
@@ -105,15 +144,31 @@ def lab(s, r):
         )
         r["running_before"] = services()
     arch = output("dpkg", "--print-architecture")
-    check(s["arch"] == arch and s["eligible"], "invalid target")
+    check(s["arch"] == arch and (s["eligible"] or s["baseline"] in ("updated", "cloud")), "invalid target")
     r.update(guest=arch, before=state(), stage="baseline")
+    for line in Path("pins").read_text().splitlines():
+        n, sep, v = line.partition("=")
+        if n:
+            check(n in r["before"] and (not sep or r["before"][n] == v), "baseline pin mismatch")
+    check(
+        all(n in r["before"] for n in ("nginx", "openssh-client", "openssh-server", "openssl")),
+        "missing instruments",
+    )
+    if s["baseline"] == "updated":
+        simulate(output("apt-get", "-s", "--with-new-pkgs", "upgrade"), {})
+    if s["baseline"] == "minimal":
+        check("nginx" not in Path("initial").read_text().splitlines(), "already provisioned")
+    if s["baseline"] == "services":
+        check("ca-certificates" in r["before"] and "curl" in r["before"], "missing service clients")
     initialize()
     r["A"] = probe()
     if s["baseline"] == "services":
         r["restricted"] = probe(legacy=True)
     r["D"] = probe(True)
     if s["baseline"] in ("updated", "cloud"):
-        r.update(status="control", reason=s["baseline"] + " configuration control", C=r["D"], B=r["A"])
+        if vm:
+            repeat(r, None)
+        r.update(status="control", reason=s["baseline"] + " configuration control")
         return
     policy = json.loads(Path("distributions.json").read_text())
     r["stage"] = "availability"
@@ -159,7 +214,8 @@ def lab(s, r):
     r["B"] = probe()
     r["C"] = probe(True)
     r["strict"] = probe(True, True)
-    r["repeat"] = probe(True)
+    if vm:
+        repeat(r, cmd)
     r.update(status="measured", stage="complete")
 
 

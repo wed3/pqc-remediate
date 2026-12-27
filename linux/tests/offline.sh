@@ -21,3 +21,5 @@ done
 linux/pqc-check.sh --no-local --json "$tmp/audit.json"
 python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["checks"] and d["mode"]=="audit" and not d["exit_code"]' "$tmp/audit.json"
 python3 -B -m unittest discover -s tools/discovery -v
+shellcheck tools/compatibility/provision.sh
+python3 -B -m unittest discover -s tools/compatibility -v

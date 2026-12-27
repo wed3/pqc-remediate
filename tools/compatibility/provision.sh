@@ -17,6 +17,7 @@ case "$ID-$arch" in
   ubuntu-arm64) base=ports.ubuntu.com/ubuntu-ports; security=$base ;;
   *) exit 2 ;;
 esac
+dpkg-query -W -f='${Package}\n' >initial
 if [[ -f /.dockerenv ]]; then
   printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
   chmod 755 /usr/sbin/policy-rc.d
@@ -52,11 +53,13 @@ done
 source_line "$base" -updates >>/etc/apt/sources.list
 source_line "$security" -security >>/etc/apt/sources.list
 update
-if [[ $3 == cloud ]]; then
+if [[ $3 == cloud || $3 == updated ]]; then
   pins=()
   for p in openssh-server openssh-client openssh-sftp-server openssl; do
     if ! dpkg-query -W "$p" >/dev/null 2>&1; then pins+=("$p"); fi
   done
 fi
+if [[ $3 == services ]]; then pins+=(ca-certificates curl); fi
+printf '%s\n' "${pins[@]}" >pins
 apt-get -o Dpkg::Options::=--force-confold -y --allow-downgrades --no-remove --no-install-recommends install python3-apt nginx "${pins[@]}"
 if [[ $3 == updated ]]; then apt-get -y --with-new-pkgs --no-remove upgrade; fi

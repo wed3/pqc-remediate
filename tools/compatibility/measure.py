@@ -1,6 +1,7 @@
 """Isolated loopback probes using OpenSSH and nginx with the system provider."""
 
 import re
+import tempfile
 import subprocess as sp
 import time
 from pathlib import Path
@@ -28,6 +29,12 @@ def initialize():
     Path("/run/sshd").chmod(0o755)
     Path("/lab").chmod(0o755)
     run("ssh-keygen", "-A")
+    Path("known_hosts").write_text(
+        "".join(
+            "[127.0.0.1]:2222 " + p.read_text().strip() + "\n"
+            for p in Path("/etc/ssh").glob("ssh_host_*_key.pub")
+        )
+    )
     run("ssh-keygen", "-q", "-N", "", "-t", "ed25519", "-f", "/lab/user")
     run(
         "openssl",
@@ -93,8 +100,8 @@ def ssh(options):
         "2222",
         "-oIdentitiesOnly=yes",
         "-oBatchMode=yes",
-        "-oUserKnownHostsFile=/dev/null",
-        "-oStrictHostKeyChecking=no",
+        "-oUserKnownHostsFile=/lab/known_hosts",
+        "-oStrictHostKeyChecking=yes",
         "-oConnectTimeout=4",
     ]
     if options:
@@ -102,7 +109,7 @@ def ssh(options):
     r = run(*args, "root@127.0.0.1", "true", check=False, timeout=12)
     if r.returncode:
         if "no matching key exchange method" in r.stderr:
-            return {"group": "rejected"}
+            return {"group": "rejected", "host": None, "user": None}
         raise ValueError("SSH session failed: " + r.stderr[-160:])
     return dict(
         group=find("kex: algorithm: (\\S+)", r.stderr),
@@ -117,11 +124,24 @@ def tls(groups):
         args += ["-groups", groups]
     r = run(*args, check=False)
     if r.returncode or "TLSv1.3" not in r.stderr:
-        return "rejected" if "alert handshake failure" in r.stderr else None
+        return "rejected" if "alert handshake failure" in r.stderr else "failed"
     return find(r"(?:Negotiated TLS1.3 group|Server Temp Key|Peer Temp Key): ([^,\s]+)", r.stderr)
 
 
-def probe(configure=False, strict=False, legacy=False):
+def probe(configure=False, strict=False, legacy=False, saved=False, replay=False):
+    if saved or replay:
+        return profile(Path("/lab/applied"), configure, strict, legacy, replay)
+    with tempfile.TemporaryDirectory(dir="/lab") as path:
+        return profile(Path(path), configure, strict, legacy)
+
+
+def write_changed(path, text):
+    if not path.exists() or path.read_text() != text:
+        path.write_text(text)
+
+
+def profile(directory, configure, strict, legacy, replay=False):
+    directory.mkdir(exist_ok=True)
     algorithms = output("ssh", "-Q", "kex").splitlines()
     hybrids = [k for k in algorithms if k.startswith(("sntrup", "mlkem"))]
     groups = [
@@ -150,13 +170,20 @@ def probe(configure=False, strict=False, legacy=False):
     curves = ":".join(groups[:-1] if strict and len(groups) > 1 else groups) if configure else "auto"
     if legacy:
         curves = "X25519"
-    Path("nginx.conf").write_text(
-        "pid /lab/nginx.pid; events {} http { server { listen 127.0.0.1:8443 ssl; ssl_protocols TLSv1.3; ssl_certificate /lab/server.pem; ssl_certificate_key /lab/server.key; ssl_prefer_server_ciphers on; ssl_ecdh_curve "
-        + curves
-        + "; return 200; } }"
-    )
-    nginx = ["nginx", "-c", "/lab/nginx.conf"]
+    # Persist only the explicit repeat-test profile.
+    if not replay:
+        write_changed(directory / "sshd.args", "\n".join(args))
+    args = (directory / "sshd.args").read_text().splitlines()
+    if not replay:
+        write_changed(
+            directory / "nginx.conf",
+            "pid /lab/nginx.pid; events {} http { server { listen 127.0.0.1:8443 ssl; ssl_protocols TLSv1.3; ssl_certificate /lab/server.pem; ssl_certificate_key /lab/server.key; ssl_prefer_server_ciphers on; ssl_ecdh_curve "
+            + curves
+            + "; return 200; } }",
+        )
+    nginx = ["nginx", "-c", str(directory / "nginx.conf")]
     run(*nginx, "-t")
+    run(*args, "-t")
     server = find(r"(?m)^kexalgorithms (.+)", output(*args, "-T"))
     client = find(r"(?m)^kexalgorithms (.+)", output("ssh", "-G", "127.0.0.1"))
     processes = []
@@ -174,6 +201,7 @@ def probe(configure=False, strict=False, legacy=False):
         return dict(
             ssh=dict(
                 available=algorithms,
+                deny=CLASSIC if strict and ML in hybrids else None,
                 client=client,
                 server=server,
                 default=default["group"],
@@ -183,6 +211,7 @@ def probe(configure=False, strict=False, legacy=False):
             ),
             tls=dict(
                 available=groups,
+                deny="X25519" if strict and len(groups) > 1 else None,
                 server=curves,
                 default=tls(None),
                 forced={g: tls(g) for g in groups},

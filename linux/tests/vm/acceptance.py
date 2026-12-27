@@ -398,12 +398,18 @@ def acceptance():
             data["outcome"] = "PASSED"
         assert ssh(True)[0] == "curve25519-sha256"
         stable = versions(), config(), hashes(backups), health()
+        def writes():
+            return {name: (Path(name).stat().st_mtime_ns, Path(name).stat().st_ino)
+                    for name in [*config(), *hashes(backups), "/var/log/dpkg.log"]}
+        stamps = writes()
+        negotiation = measure()
         again = invoke("repeat", True)
         assert not again["plan"]["transaction"] and not again["summary"]["fixes"]
         assert again["migration_status"] == applied["migration_status"] or transaction
         assert again["package_status"] == ("blocked" if transaction else "not_needed")
         assert stable == (versions(), config(), hashes(backups), health())
         assert again["exit_code"] == applied["exit_code"]
+        assert stamps == writes() and negotiation == measure()
         data["idempotent"] = True
     data["final"] = measure()
     data["final_hashes"] = config()
