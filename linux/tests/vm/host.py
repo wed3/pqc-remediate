@@ -14,10 +14,11 @@ import time
 import uuid
 
 ROOT = Path(__file__).resolve().parents[3]
-STATE = Path.home() / ".local/state/pqc-acceptance"
+STATE = Path(os.environ.get("PQC_VM_STATE", str(Path.home() / ".local/state/pqc-acceptance")))
 IMAGES = {
     "debian12": ("cloud.debian.org/images/cloud/bookworm/latest", "debian-12-genericcloud-amd64.qcow2"),
     "debian13": ("cloud.debian.org/images/cloud/trixie/latest", "debian-13-genericcloud-amd64.qcow2"),
+    "ubuntu2204": ("cloud-images.ubuntu.com/jammy/current", "jammy-server-cloudimg-amd64.img"),
     "ubuntu2404": ("cloud-images.ubuntu.com/noble/current", "noble-server-cloudimg-amd64.img"),
     "ubuntu2604": ("cloud-images.ubuntu.com/resolute/current", "resolute-server-cloudimg-amd64.img"),
 }

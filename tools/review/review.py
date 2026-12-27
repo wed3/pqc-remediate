@@ -21,6 +21,10 @@ from lifecycle import assess_support
 from inputs import collect
 import provenance
 
+# Reviewed measurement protocol shipped at v0.1.2; this is not a trust grant.
+HISTORICAL_CODE = {"954c5603a70b29291733debd2065e76aefc38eb3":
+                   "5700188e690d2e04a2b69c849e68936d869f1d9e5b733444636aca228febe515"}
+
 CATEGORIES = ("invalid", "expired", "conflicting", "superseded", "lifecycle_blocked",
               "ordinary_maintenance", "already_capable", "configuration_only", "package_gains",
               "hybrid_transitions", "regressions", "insufficient_evidence",
@@ -62,7 +66,7 @@ def inspect(item, now, verify=False, verifier=provenance.check):
         measured = all(k in record for k in "AD")
         if measured:
             result["outcomes"] = outcomes(record)
-        validate(record, record["timestamp"])
+        validate(record, record["timestamp"], expected_code_hash=HISTORICAL_CODE.get(record["commit"]))
         if record["timestamp"] > now:
             raise ValueError("future observation")
         result.update(transaction=record["scenario"]["transaction"],

@@ -4,14 +4,14 @@ on:
     inputs:
       distro:
         type: choice
-        options: [debian13, debian12, ubuntu2404, ubuntu2604, all]
+        options: [debian13, debian12, ubuntu2204, ubuntu2404, ubuntu2604, all]
         default: debian13
       scenario:
         type: choice
         options: [smoke, full, migration, recovery]
         default: smoke
   push:
-    branches: [feature/compatibility-discovery, feature/compatibility-testing]
+    branches: [feature/compatibility-discovery, feature/compatibility-testing, feature/evidence-review]
     paths:
       - '.github/workflows/vm-acceptance.yml'
       - 'linux/tests/vm/*.py'
@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distro: ${{ fromJSON(inputs.distro && inputs.distro != 'all' && format('["{0}"]', inputs.distro) || '["debian12","debian13","ubuntu2404","ubuntu2604"]') }}
+        distro: ${{ fromJSON(inputs.distro && inputs.distro != 'all' && format('["{0}"]', inputs.distro) || '["debian12","debian13","ubuntu2204","ubuntu2404","ubuntu2604"]') }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

@@ -10,7 +10,6 @@ from generate_scenarios import ROOT, require
 sys.path.append(str(ROOT / "linux/tests/vm"))
 import host
 
-host.IMAGES["ubuntu2204"] = ("cloud-images.ubuntu.com/jammy/current", "jammy-server-cloudimg-amd64.img")
 
 
 def persistent(result, reboot):
@@ -44,7 +43,7 @@ def virtual(s, args):
             report["acceleration"] = "tcg"
             g.boot("boot.img", True)
         report["stage"] = "provision"
-        result.update(image=report["digest"], guest="amd64")
+        result.update(image=report["digest"], guest="amd64", experiment=g.work.name)
 
         def remote(command, **kw):
             return g.remote("cd /lab && sudo " + command, timeout=1500, **kw)

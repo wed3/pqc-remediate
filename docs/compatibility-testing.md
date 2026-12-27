@@ -115,3 +115,22 @@ Authenticated Actions metadata and job annotations may remain available
 through gh api when signed artifact downloads return HTTP 403. In that case
 I can verify job conclusions and reported metrics only. I cannot independently
 verify the downloaded archive contents or digest.
+
+## Endpoint interoperability
+
+The separate Interoperability workflow starts disposable server containers for
+Debian 12/13 and Ubuntu 22.04/24.04/26.04, then uses each release as an independent
+client. It uses dedicated throwaway credentials and a dedicated Docker network
+without host port mappings or bind mounts. Distribution-default, classical-only,
+restricted and hybrid-only SSH listeners are measured independently with default,
+classical, SNTRUP and ML-KEM client requests. Unsupported client algorithms are
+explicit. Every successful SSH result requires authentication. Host and user
+signatures are recorded separately from key exchange.
+
+TLS 1.3 probes use nginx, OpenSSL, GnuTLS and curl with a dedicated lab CA. OpenSSL
+and GnuTLS report their own negotiation information. curl proves a verified TLS
+connection and HTTP response but its key-exchange group remains unmeasured.
+Runtime mappings and image identities are recorded. These tests are amd64;
+arm64 containers in the compatibility lab do not establish arm64 VM acceptance.
+An arm64 VM harness would need native aarch64 QEMU/UEFI images and matching
+firmware or explicitly labelled emulation. It is not implemented or claimed.

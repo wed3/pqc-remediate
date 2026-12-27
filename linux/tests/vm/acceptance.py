@@ -338,10 +338,13 @@ def acceptance():
     step("initial")
     data["initial"] = measure()
     before = versions()
+    if distro == "ubuntu2204":
+        from jammy import experiments
+        data["jammy_configuration"] = experiments(cli, versions, config)
     assert before == data["original_versions"]
     dry = sp.run([cli, "--upgrade", "--dry-run"], timeout=450)
     data["dry_run"] = dry.returncode
-    if distro == "ubuntu2404":
+    if distro in ("ubuntu2204", "ubuntu2404"):
         assert dry.returncode == 2
     if distro == "debian12":
         assert dry.returncode == 2 and not evidence.exists()
@@ -359,11 +362,11 @@ def acceptance():
         assert invoke("blocked", True)["exit_code"] == 2
         assert not data["commands"]["blocked"]["prompt"]
         assert versions() == before and config() == data["original_hashes"]
-        if distro == "ubuntu2404":
+        if distro in ("ubuntu2204", "ubuntu2404"):
             assert plan["plan"]["packages"]["openssl"]["capability"] is False
             assert any("unavailable upgrade" in reason or "missing, stale or conflicting evidence" in reason
                        for reason in plan["plan"]["blocked"])
-        data["outcome"] = "EXPECTED_UNSUPPORTED" if distro == "ubuntu2404" else "BLOCKED_SECURITY_LIFECYCLE"
+        data["outcome"] = "EXPECTED_UNSUPPORTED" if distro in ("ubuntu2204", "ubuntu2404") else "BLOCKED_SECURITY_LIFECYCLE"
         if distro in ("debian13", "ubuntu2604"):
             raise AssertionError("unexpected blocker " + str(plan["plan"]["blocked"]))
     else:

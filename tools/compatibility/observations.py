@@ -141,6 +141,7 @@ def finalize(s, r, commit, host, now):
         commit=commit,
         host=host,
         workflow=os.getenv("GITHUB_RUN_ID", "local"),
+        run_attempt=int(os.getenv("GITHUB_RUN_ATTEMPT", "1")),
         timestamp=now,
         expires=now + 30 * 86400,
         trusted=False,

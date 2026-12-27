@@ -116,3 +116,15 @@ class Prepare(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class Reproduction(unittest.TestCase):
+    def test_exact_fresh_transaction_required(self):
+        from reproduce import match
+        s = dict(eligible=True, transaction="a"*64, distro="debian13", arch="amd64",
+                 baseline="services", stock={"openssl":"1"}, changes={"openssl":{"after":"2"}})
+        self.assertEqual(match(s, [s]), s)
+        for key, value in (("transaction", "b"*64), ("changes", {}), ("stock", {}), ("arch", "arm64")):
+            with self.assertRaises(ValueError):
+                match(s, [dict(s, **{key:value})])
+        with self.assertRaises(ValueError):
+            match(s, [s, s])

@@ -1,0 +1,34 @@
+name: Interoperability
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/evidence-review]
+    paths: ['tools/interop/**', '.github/workflows/interoperability.yml']
+permissions:
+  contents: read
+concurrency:
+  group: interop-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  endpoints:
+    timeout-minutes: 30
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        server: ['debian:12', 'debian:13', 'ubuntu:22.04', 'ubuntu:24.04', 'ubuntu:26.04']
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -B tools/interop/run.py --server "$SERVER" --output results
+        env:
+          SERVER: ${{ matrix.server }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: interoperability-${{ strategy.job-index }}
+          path: results/*.json
+          retention-days: 14
+          if-no-files-found: warn

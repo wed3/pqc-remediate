@@ -113,3 +113,17 @@ the selected scenario. EXPECTED_UNSUPPORTED verifies a negative case.
 PARTIALLY_VERIFIED requires inspection of remaining gaps. FAILED and
 INFRASTRUCTURE_BLOCKED fail the job. Treat unselected or unexecuted cases
 as SKIPPED. Review proposals using the [APT guide](../../APT.md).
+
+Ubuntu 22.04 is included in the amd64 acceptance matrix. Its guest additionally
+runs twelve authenticated SSH A/B/C/D controls using distribution configuration
+and an explicit per-connection `-F` file. No package changes are used for those
+controls. It checks fresh connections, an unrelated host, Host/Match/Include
+rules, restricted policy, stable repeated execution and removal of the temporary
+scoped file. The production CLI is exercised in audit and blocked-upgrade modes.
+These are repeated controls inside one guest, not independent corroboration.
+Global SNTRUP remediation remains report-only: the existing global apply path
+cannot prove arbitrary per-host administrator policy or scoped confirmation.
+
+Set `PQC_VM_STATE` to a dedicated empty workspace directory to keep new lab state
+separate from previous runs. Never point it at an existing VM directory. The
+harness still only removes owner-marked disposable guest directories.

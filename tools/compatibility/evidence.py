@@ -21,7 +21,7 @@ def code_hash():
     )
 
 
-def validate(record, now):
+def validate(record, now, *, expected_code_hash=None):
     jsonschema.validate(record, load(DATA / "schemas/observation.json"))
     s = record["scenario"]
     jsonschema.validate(s, load(DATA / "schemas/scenario.json"))
@@ -30,7 +30,7 @@ def validate(record, now):
         "expired or future observation",
     )
     require(
-        s["policy"] == identifier(POLICY) and record["code_hash"] == code_hash(), "changed policy or code"
+        s["policy"] == identifier(POLICY) and record["code_hash"] == (expected_code_hash or code_hash()), "changed policy or code"
     )
     vendor = "debian" if s["distro"].startswith("debian") else "ubuntu"
     code, arch = s["release"], s["arch"]

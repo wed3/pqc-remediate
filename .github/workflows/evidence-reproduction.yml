@@ -1,0 +1,51 @@
+name: Evidence reproduction
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Successful trusted main compatibility run to independently repeat
+        type: string
+        required: true
+      execute:
+        description: Run at most two fresh disposable VMs (otherwise dry run)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: evidence-reproduction-${{ inputs.source_run }}
+  cancel-in-progress: false
+jobs:
+  reproduce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare disposable runner
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-jsonschema debian-archive-keyring ubuntu-keyring qemu-system-x86 qemu-utils xorriso
+          if test -c /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+      - name: Select independently and reproduce exact fresh matches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          EXECUTE: ${{ inputs.execute }}
+          PQC_VM_STATE: ${{ runner.temp }}/pqc-reproduction
+        run: |
+          args=()
+          if [[ $EXECUTE == true ]]; then args+=(--execute); fi
+          /usr/bin/python3 -B tools/review/reproduce.py --source-run "$SOURCE_RUN" --output reproduction "${args[@]}"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: independent-reproduction
+          path: |
+            reproduction/requests.json
+            reproduction/reproduction.json
+            reproduction/vm-*/
+          retention-days: 14
+          if-no-files-found: warn

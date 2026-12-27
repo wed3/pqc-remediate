@@ -81,3 +81,13 @@ reproduction; importing an artifact must never grant a write capability. No
 workflow automatically approves, merges, publishes or changes the evidence bundle.
 A missing read permission or expired archive fails acquisition visibly; existing
 offline findings remain usable. Schedules take effect only on the default branch.
+
+Independent reproduction is available through the Evidence reproduction workflow.
+Its default is dry-run. An explicit execute request selects at most two verified
+promising amd64 transactions, performs fresh signed discovery and refuses any
+change in exact transaction, dependency hashes or starting inventory. It runs
+fixed repository VM code in a separate Actions run, without forwarding API
+credentials to guests. No imported scenario is executed. Current zero-gain
+observations produce no VMs. Independent reproduction and CLI recovery remain
+requirements for promotion. The development reviewer has a bounded feature-push
+trigger because GitHub cannot dispatch a new workflow before it reaches main.
