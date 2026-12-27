@@ -1,0 +1,17 @@
+https://backports.debian.org/Instructions/
+https://backports.debian.org/FAQ/
+https://wiki.debian.org/LTS/FAQ
+https://security-tracker.debian.org/tracker/source-package/openssh
+https://tracker.debian.org/pkg/openssh
+https://packages.debian.org/bookworm-backports/openssh-client
+https://snapshot.debian.org/package/openssh/
+https://www.debian.org/lts/
+https://deb.debian.org/debian/dists/bookworm-backports/InRelease
+https://www.debian.org/releases/
+https://ubuntu.com/about/release-cycle
+https://help.ubuntu.com/community/UbuntuBackports
+https://metadata.ftp-master.debian.org/changelogs/main/o/openssh/openssh_10.0p1-7~bpo12+1_changelog
+https://metadata.ftp-master.debian.org/changelogs/main/o/openssh/openssh_9.2p1-2+deb12u10_changelog
+https://www.debian.org/releases/bookworm/
+https://www.debian.org/releases/trixie/
+https://ubuntu.com/security/esm
