@@ -51,3 +51,18 @@ distribution packages. They do not establish systemd lifecycle, arbitrary
 administrator policy, browsers, non-Linux clients, arm64 VMs or post-quantum
 certificate signatures. See [VM acceptance](../linux/tests/vm/README.md) and
 [observation review](compatibility-review.md) for separate checks and trust limits.
+
+## Ubuntu 22.04 SSH controls
+
+The Jammy guest at `3901699f317bed45164a033ba2d9cfec80695f2a` in
+[VM run 52184593645](https://github.com/wed3/pqc-remediate/actions/runs/52184593645)
+completed twelve authenticated controls: A/B curve25519-sha256, C/D
+sntrup761x25519-sha512@openssh.com, with unchanged packages and defaults, stable
+repeat execution and a fresh classical connection after scoped-file removal.
+Host/Match/Include restrictions were checked. These are twelve repeated controls
+in one guest, not twelve independent reproductions. The full job subsequently
+failed a harness assertion expecting false instead of the production CLI's
+conservative unknown OpenSSL capability. No package change was authorized.
+The corrected acceptance test preserves unknown as distinct from unsupported.
+Global SNTRUP remediation remains report-only; no new production apply option
+was introduced.

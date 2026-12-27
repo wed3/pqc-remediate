@@ -395,10 +395,16 @@ def acceptance():
         assert invoke("blocked", True)["exit_code"] == 2
         assert not data["commands"]["blocked"]["prompt"]
         assert versions() == before and config() == data["original_hashes"]
-        if distro in ("ubuntu2204", "ubuntu2404"):
+        if distro == "ubuntu2404":
             assert plan["plan"]["packages"]["openssl"]["capability"] is False
             assert any("unavailable upgrade" in reason or "missing, stale or conflicting evidence" in reason
                        for reason in plan["plan"]["blocked"])
+        if distro == "ubuntu2204":
+            capability = plan["plan"]["packages"]["openssl"]["capability"]
+            assert capability is None or capability is False
+            if capability is None:
+                assert any("openssl: unknown capability" in reason for reason in plan["plan"]["blocked"])
+            data["jammy_openssl_capability"] = "unknown" if capability is None else "unsupported"
         data["outcome"] = "EXPECTED_UNSUPPORTED" if distro in ("ubuntu2204", "ubuntu2404") else "BLOCKED_SECURITY_LIFECYCLE"
         if distro in ("debian13", "ubuntu2604"):
             raise AssertionError("unexpected blocker " + str(plan["plan"]["blocked"]))
