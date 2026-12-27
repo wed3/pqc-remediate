@@ -15,3 +15,4 @@ https://metadata.ftp-master.debian.org/changelogs/main/o/openssh/openssh_9.2p1-2
 https://www.debian.org/releases/bookworm/
 https://www.debian.org/releases/trixie/
 https://ubuntu.com/security/esm
+https://www.debian.org/security/2026/

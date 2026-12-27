@@ -9,18 +9,26 @@ jobs:
   sources:
     runs-on: ubuntu-24.04
     timeout-minutes: 6
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [0, 1, 2]
+    env:
+      GROUP: ${{ matrix.group }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
       - run: |
           python3 - <<'PY'
-          import html, re, subprocess
+          import os, html, re, subprocess
           for i,url in enumerate(open('docs/security/sources.txt'),1):
+              if (i-1)//6 != int(os.environ["GROUP"]): continue
               result=subprocess.run(['curl','--proto','=https','-fsSL','--max-time','15','--max-filesize','5000000',url.strip()],capture_output=True)
               body=html.unescape(re.sub('<[^>]*>', ' ', result.stdout.decode(errors='replace')))
-              lines=[' '.join(s.split()) for s in body.splitlines()]
-              lines=[s[:260] for s in lines if re.search(r'bookworm|backport.*(support|security|update)|security.*backport|2026|2027|2028|2029|2030|2031|CVE-|deb12u|bpo12|trixie|DLA-|DSA-',s,re.I)]
-              msg=' | '.join(lines)[:2200].replace('%','%25').replace('::','--')
+              body=' '.join(body.split())
+              lines=re.findall(r'.{0,30}(?:backport|CVE-|D[SL]A-|202[6789]|203[01]|bpo12|deb12u|trixie|bookworm).{0,190}',body,re.I)
+              lines=[s for s in lines if re.search(r'bookworm|backport.*(support|security|update)|security.*backport|2026|2027|2028|2029|2030|2031|CVE-|deb12u|bpo12|trixie|DLA-|DSA-',s,re.I)]
+              msg=' | '.join(lines)[:3500].replace('%','%25').replace('::','--')
               print(f'::notice::source {i} status {result.returncode} {msg}')
           PY
