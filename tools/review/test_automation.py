@@ -148,3 +148,17 @@ class ProductionIsolation(unittest.TestCase):
             self.assertNotIn("must not execute", result.stderr)
         self.assertEqual(before, {p: (hashlib.sha256(p.read_bytes()).hexdigest(), p.stat().st_mtime_ns)
                                   for p in protected})
+
+class Arm64Assessment(unittest.TestCase):
+    def test_kvm_tools_and_firmware_are_only_candidates_not_acceptance(self):
+        import importlib.util
+        file = Path(__file__).resolve().parents[1] / "lab/arm64_feasibility.py"
+        spec = importlib.util.spec_from_file_location("arm64_feasibility", file)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        ready = module.assess("aarch64", "kvm", dict(qemu=True), ["firmware.fd"])
+        self.assertTrue(ready["candidate"])
+        self.assertEqual(ready["boot_test"], "not_run")
+        self.assertFalse(module.assess("x86_64", "kvm", dict(qemu=True), ["firmware.fd"])["candidate"])
+        self.assertFalse(module.assess("aarch64", "tcg", dict(qemu=True), ["firmware.fd"])["candidate"])
+        self.assertFalse(module.assess("aarch64", "kvm", dict(qemu=False), ["firmware.fd"])["candidate"])
