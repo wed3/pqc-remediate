@@ -209,7 +209,7 @@ def exercise(g, args, distro, report, out):
     report["status"] = report["outcome"]
 
 
-def one(args, distro, accel):
+def one(args, distro, accel, exercise_guest=exercise):
     work = STATE / ("guest-" + uuid.uuid4().hex)
     work.mkdir(mode=0o700)
     lock = (work/"owner").open("x")
@@ -225,7 +225,7 @@ def one(args, distro, accel):
         image(distro, work, report)
         report["stage"] = "boot"
         guest = Guest(work, accel)
-        exercise(guest, args, distro, report, out)
+        exercise_guest(guest, args, distro, report, out)
         ok = True
     except Exception as error:
         if report["stage"] not in ("image", "boot", "provision", "setup"):

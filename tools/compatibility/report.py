@@ -49,14 +49,18 @@ def finalize(s, r, commit, host, now):
         expires=now + 30 * 86400,
         trusted=False,
         production_authorized=False,
-        environment="native_container" if r.get("guest") else "metadata_only",
-        reboot=None,
-        continuity=None,
-        idempotent=None,
+        environment=r.get("environment", "native_container" if r.get("guest") else "metadata_only"),
+        reboot=r.get("reboot"),
+        continuity=r.get("continuity"),
+        idempotent=r.get("idempotent"),
         limitations=[
             "synthetic release closure differs from real image",
             "isolated nginx and SSH profiles",
-            "no reboot or systemd in containers",
+            (
+                "no reboot or systemd in containers"
+                if not r.get("environment")
+                else "replays loopback profiles after reboot"
+            ),
         ],
     )
     if r["status"] in ("measured", "control"):
@@ -101,6 +105,9 @@ def summary(rows, out):
         totals["attempted"] += bool(r.get("attempted"))
         totals["installed"] += bool(r.get("installed"))
         totals["failed_installations"] += bool(r.get("attempted") and not r.get("installed"))
+        totals["vm_verified"] += bool(
+            r.get("snapshot_restored") and r.get("idempotent") and r["status"] == "measured"
+        )
         totals["proposed"] += r["status"] == "measured"
         if r["status"] == "measured":
             totals.update(set(r["outcomes"].values()))

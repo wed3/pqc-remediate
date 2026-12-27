@@ -92,9 +92,13 @@ def main():
     parser.add_argument("--keep-failed", action="store_true")
     parser.add_argument("--output", type=Path, default=Path("observations"))
     parser.add_argument("--incremental", type=Path)
+    parser.add_argument("--vm", action="store_true")
+    parser.add_argument(
+        "--allow-empty", action="store_true", help="Matrix shard may not contain the selected ID"
+    )
     args = parser.parse_args()
     scenarios = select(args)
-    require(scenarios or not args.scenario_id, "unknown scenario")
+    require(scenarios or args.allow_empty, "unknown scenario")
     commit = call("git", "rev-parse", "HEAD", stdout=sp.PIPE).stdout.strip()
     args.output.mkdir(parents=True, exist_ok=True)
     now = int(time.time())
@@ -114,11 +118,16 @@ def main():
                     )
                 ),
             )
-        elif s["arch"] != ARCH or args.baseline == "cloud":
+        elif s["arch"] != ARCH or (args.baseline == "cloud" and not args.vm) or (args.vm and ARCH != "amd64"):
             result = dict(status="unavailable_packages", reason="requires native runner or cloud VM")
         else:
             try:
-                result = container(s, args.keep_failed)
+                if args.vm:
+                    from virtual import virtual
+
+                    result = virtual(s, args)
+                else:
+                    result = container(s, args.keep_failed)
             except sp.CalledProcessError as exc:
                 result = dict(
                     status="infrastructure_failure",

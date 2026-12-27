@@ -81,18 +81,37 @@ def verified(cache, s, policy, arch):
     return expected
 
 
+def services():
+    from measure import mapped
+
+    result = {}
+    for unit in ("ssh", "nginx"):
+        run("systemctl", "is-active", unit)
+        pid = output("systemctl", "show", "-p", "MainPID", "--value", unit)
+        result[unit] = mapped(pid)
+    return result
+
+
 def lab(s, r):
     import apt
 
-    check(Path("/.dockerenv").exists() and Path.cwd() == Path("/lab"), "outside lab")
+    vm = not Path("/.dockerenv").exists()
+    check(Path.cwd() == Path("/lab"), "outside lab")
+    if vm:
+        check(
+            re.fullmatch("guest-[0-9a-f]{32}", sys.argv[1])
+            and Path("/sys/class/dmi/id/product_serial").read_text().strip() == sys.argv[1],
+            "guest identity",
+        )
+        r["running_before"] = services()
     arch = output("dpkg", "--print-architecture")
     check(s["arch"] == arch and s["eligible"], "invalid target")
     r.update(guest=arch, before=state(), stage="baseline")
     initialize()
     r["A"] = probe()
     r["D"] = probe(True)
-    if s["baseline"] == "updated":
-        r.update(status="control", reason="fully updated baseline", C=r["D"], B=r["A"])
+    if s["baseline"] in ("updated", "cloud"):
+        r.update(status="control", reason=s["baseline"] + " configuration control", C=r["D"], B=r["A"])
         return
     policy = json.loads(Path("distributions.json").read_text())
     r["stage"] = "authentication"
@@ -127,9 +146,15 @@ def lab(s, r):
     run("apt-get", "check")
     check(not output("dpkg", "--audit"), "dpkg health")
     r.update(installed=True, stage="services")
+    if vm:
+        r["running_after"] = services()
+        run("systemctl", "restart", "ssh", "nginx")
+        r["restarted"] = services()
+        check("deleted" not in str(r["restarted"]), "stale service library")
     r["B"] = probe()
     r["C"] = probe(True)
     r["strict"] = probe(True, True)
+    r["repeat"] = probe(True)
     r.update(status="measured", stage="complete")
 
 

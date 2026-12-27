@@ -61,7 +61,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.select.outputs.matrix) }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: 40
+    timeout-minutes: 150
     env:
       DISTRO: ${{ matrix.distro }}
       RELEASE: ${{ matrix.release }}
@@ -84,16 +84,29 @@ jobs:
         run: |
           python3 -B tools/discovery/discover.py --distro "$DISTRO" --release "$RELEASE" --arch "$ARCH" \
             --cache "$RUNNER_TEMP/indexes" --keyrings keys --output discovery.json
-      - name: Test in disposable containers
+      - name: Install QEMU on ephemeral runner
+        if: matrix.arch == 'amd64' && (inputs.vm || (github.event_name == 'push' && matrix.release == 'trixie'))
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils xorriso
+          if test -c /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+      - name: Test in disposable guests
         env:
+          VM: ${{ matrix.arch == 'amd64' && (inputs.vm || (github.event_name == 'push' && matrix.release == 'trixie')) }}
           BASELINE: ${{ inputs.baseline || 'services' }}
           SCENARIO: ${{ inputs.scenario }}
         run: |
           python3 -m venv checks
           checks/bin/pip install jsonschema==4.23.0
-          checks/bin/python -B tools/compatibility/execute.py --baseline "$BASELINE" --scenario-id "$SCENARIO"
+          args=(--baseline "$BASELINE" --scenario-id "$SCENARIO" --allow-empty)
+          if [[ $BASELINE != cloud ]]; then
+            checks/bin/python -B tools/compatibility/execute.py "${args[@]}"
+          fi
+          if [[ $VM == true ]]; then
+            checks/bin/python -B tools/compatibility/execute.py "${args[@]}" --vm --output observations/virtual
+          fi
       - if: always()
-        run: if test -f observations/summary.md; then cat observations/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+        run: for f in observations/{,virtual/}summary.md; do if test -f "$f"; then cat "$f" >> "$GITHUB_STEP_SUMMARY"; fi; done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
