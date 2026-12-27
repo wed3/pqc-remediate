@@ -1,0 +1,132 @@
+"""Run selected observations sequentially without host mounts or published ports."""
+
+import json
+import os
+import platform
+import subprocess as sp
+import sys
+import time
+from pathlib import Path
+from generate_scenarios import ROOT, POLICY, options, select, require
+
+HERE = Path(__file__).resolve().parent
+ARCH = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine(), platform.machine())
+
+
+def call(*args, timeout=120, **kw):
+    return sp.run(args, text=True, check=True, timeout=timeout, **kw)
+
+
+def container(s, keep):
+    name = s["distro"]
+    vendor = "debian" if name.startswith("debian") else "ubuntu"
+    image = vendor + ":" + POLICY["vendors"][vendor]["releases"][s["release"]]["version"]
+    require(ARCH == s["arch"], "native target required")
+    cid = call(
+        "docker",
+        "run",
+        "-d",
+        "--platform",
+        "linux/" + ARCH,
+        "--pids-limit",
+        "512",
+        "--security-opt=no-new-privileges",
+        "-w",
+        "/lab",
+        image,
+        "sleep",
+        "1800",
+        stdout=sp.PIPE,
+        timeout=300,
+    ).stdout.strip()
+    ok = False
+    try:
+        for file in [
+            HERE / "guest.py",
+            HERE / "measure.py",
+            HERE / "provision.sh",
+            ROOT / "tools/discovery/lifecycle.py",
+            ROOT / "compatibility/distributions.json",
+        ]:
+            call("docker", "cp", str(file), cid + ":/lab/")
+        call(
+            "docker",
+            "exec",
+            cid,
+            "bash",
+            "provision.sh",
+            ARCH,
+            s["release"],
+            s["baseline"],
+            timeout=800,
+            stdout=sys.stderr,
+        )
+        result = json.loads(
+            call(
+                "docker",
+                "exec",
+                "-i",
+                cid,
+                "python3",
+                "-B",
+                "guest.py",
+                input=json.dumps(s),
+                stdout=sp.PIPE,
+                timeout=700,
+            ).stdout
+        )
+        ok = result["status"] in ("measured", "control")
+        return result
+    finally:
+        if ok or not keep or os.getenv("CI"):
+            call("docker", "rm", "-f", cid, stdout=sp.DEVNULL)
+        else:
+            call("docker", "stop", cid)
+            print("Preserved stopped container", cid, file=sys.stderr)
+
+
+def main():
+    from report import finalize, summary
+
+    parser = options()
+    parser.add_argument("--keep-failed", action="store_true")
+    parser.add_argument("--output", type=Path, default=Path("observations"))
+    parser.add_argument("--incremental", type=Path)
+    args = parser.parse_args()
+    scenarios = select(args)
+    require(scenarios or not args.scenario_id, "unknown scenario")
+    commit = call("git", "rev-parse", "HEAD", stdout=sp.PIPE).stdout.strip()
+    args.output.mkdir(parents=True, exist_ok=True)
+    now = int(time.time())
+    rows = []
+    for s in scenarios:
+        if not s["eligible"]:
+            result = dict(
+                status="blocked_security_lifecycle",
+                reason=",".join(
+                    sorted(
+                        {
+                            x["status"]
+                            for p in s["changes"].values()
+                            for x in p["sources"]
+                            if not x["eligible"]
+                        }
+                    )
+                ),
+            )
+        elif s["arch"] != ARCH or args.baseline == "cloud":
+            result = dict(status="unavailable_packages", reason="requires native runner or cloud VM")
+        else:
+            try:
+                result = container(s, args.keep_failed)
+            except Exception as exc:
+                result = dict(status="infrastructure_failure", reason=str(exc)[:250])
+        row = finalize(s, result, commit, ARCH, now)
+        rows.append(row)
+        (args.output / (s["id"] + ".json")).write_text(json.dumps(row, sort_keys=True, indent=2))
+    summary(rows, args.output)
+    return int(any(r["status"] not in ("measured", "control", "blocked_security_lifecycle") for r in rows))
+
+
+if __name__ == "__main__":
+    sys.exit(main())
