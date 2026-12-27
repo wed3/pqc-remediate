@@ -290,8 +290,8 @@ def faults():
         evidence.write_text(json.dumps(records+[dict(records[0], supported=False)]))
         require_block("conflict", "conflicting")
         evidence.unlink()
-        eligible = invoke("eligible")
-        assert not eligible["plan"]["blocked"] and eligible["plan"]["scope"] == "ssh_only"
+        evidence.write_text(fixture.read_text())
+        require_block("administrator_cannot_override", "security maintenance")
         cmd("apt-mark", "hold", "openssh-client")
         try:
             require_block("held", "held")
@@ -311,8 +311,9 @@ def faults():
             cmd("date", "-s", "@" + str(int(start + time.monotonic() - elapsed)))
             if synced:
                 cmd("timedatectl", "set-ntp", "true")
+        evidence.unlink()
         stale_library()
-    if distro != "ubuntu2404":
+    if distro in ("debian13", "ubuntu2604"):
         declined = invoke("declined", True, "NO")
         assert declined["exit_code"] == 3 and data["commands"]["declined"]["prompt"]
         with open("/var/lib/apt/lists/lock", "a") as lock:
@@ -333,60 +334,6 @@ def faults():
     data["failure_recovery"] = "PASSED"
 
 
-def renew():
-    """Independent lab observation. Never install a proposal as authorization."""
-    import apt
-    import apt_pkg
-
-    assert distro == "debian12" and not evidence.exists()
-    step("renewal-baseline")
-    data["initial"] = measure()
-    before = versions()
-    assert before == data["original_versions"] and data["initial"]["ssh"] != kex
-    # Reuse the shipped archive authenticator, never the candidate database.
-    code = Path(cli).read_text().split("<<'PYAPT'\n")[1].split("\nPYAPT")[0]
-    api = dict(__name__="archive_validation", apt=apt, apt_pkg=apt_pkg)
-    sys.argv = ["-", cli, "audit", "hybrid", "", "0", "0", "lab"]
-    exec(compile(code, cli, "exec"), api)
-    assert all(value is False for value in api["capabilities"]().values())
-    assert api["linked_library"]() == "libssl3:amd64"
-    cache = apt.Cache(memonly=True)
-    runtime = {cache[n].fullname: cache[n].installed.version for n in ("openssl", "libssl3")}
-    assert not any(cache[n].is_upgradable for n in ("openssl", "libssl3"))
-    names = ("openssh-client", "openssh-server", "openssh-sftp-server")
-    transaction = {}
-    for name in names:
-        pkg = cache[name]
-        assert pkg.is_upgradable and pkg._pkg.selected_state != apt_pkg.SELSTATE_HOLD
-        api["validate"](pkg.candidate)
-        transaction[pkg.fullname] = dict(version=pkg.candidate.version, sha256=pkg.candidate.record["SHA256"])
-    packages = [n + "=" + t["version"] for n, t in transaction.items()]
-    args = ["apt-get", "--no-remove", "--only-upgrade", "--no-install-recommends", "install", *packages]
-    simulation = cmd(*args, "-s")
-    assert set(re.findall(r"^Inst ([^ :]+)", simulation, re.M)) == set(names)
-    step("renewal-lab-install")
-    cmd(*args, "-y", timeout=600)
-    after = versions()
-    data["actual"] = {n: [before.get(n), after.get(n)] for n in before.keys() | after.keys()
-                      if before.get(n) != after.get(n)}
-    assert data["actual"] == {n: [before[n], transaction[cache[n].fullname]["version"]] for n in names}
-    assert not cmd("dpkg", "--audit")
-    assert api["capabilities"]() == {"openssh-client": True, "openssh-server": True, "openssl": False}
-    data["final"] = measure()
-    assert data["final"]["ssh"] == kex and data["final"]["tls"] == "X25519"
-    now = int(time.time())
-    observed = dict(environment="qemu-amd64", tested=now, commit=commit, run=workflow,
-                    ssh=kex, tls=data["final"]["tls"], before={cache[n].fullname: before[n] for n in names})
-    data["proposals"] = [
-        dict(distro="debian", codename="bookworm", package=name, **transaction[name],
-             algorithm=kex, scope="ssh_only", supported=True, transaction=transaction,
-             runtime=runtime, observation=observed, expires=now+30*86400)
-        for name in (cache[n].fullname for n in names[:2])]
-    data.update(final_hashes=config(), final_versions=after, outcome="PARTIALLY_VERIFIED")
-    Path("case-marker").touch()
-    step("renewal-complete")
-
-
 def acceptance():
     step("initial")
     data["initial"] = measure()
@@ -397,24 +344,26 @@ def acceptance():
     if distro == "ubuntu2404":
         assert dry.returncode == 2
     if distro == "debian12":
-        assert dry.returncode == 1 and not evidence.exists()
+        assert dry.returncode == 2 and not evidence.exists()
     if phase in ("full", "recovery"):
         evidence.unlink(missing_ok=True)
         faults()
     assert not evidence.exists()
     plan = invoke("plan")
     if distro == "debian12":
-        assert not plan["plan"]["blocked"] and plan["plan"]["transaction"]
+        assert plan["remediation"] == "blocked_security_lifecycle"
+        assert "bookworm-backports end_of_life" in str(plan["plan"]["blocked"])
     transaction = plan["plan"]["transaction"]
     if plan["plan"]["blocked"]:
         assert plan["exit_code"] == 2
         assert invoke("blocked", True)["exit_code"] == 2
+        assert not data["commands"]["blocked"]["prompt"]
         assert versions() == before and config() == data["original_hashes"]
         if distro == "ubuntu2404":
             assert plan["plan"]["packages"]["openssl"]["capability"] is False
             assert any("unavailable upgrade" in reason or "missing, stale or conflicting evidence" in reason
                        for reason in plan["plan"]["blocked"])
-        data["outcome"] = "EXPECTED_UNSUPPORTED" if distro == "ubuntu2404" else "PARTIALLY_VERIFIED"
+        data["outcome"] = "EXPECTED_UNSUPPORTED" if distro == "ubuntu2404" else "BLOCKED_SECURITY_LIFECYCLE"
         if distro in ("debian13", "ubuntu2604"):
             raise AssertionError("unexpected blocker " + str(plan["plan"]["blocked"]))
     else:
@@ -492,8 +441,6 @@ if phase == "setup":
     lab_setup()
 elif phase == "package_recovery":
     package_recovery()
-elif phase == "renewal":
-    renew()
 elif phase == "snapshot":
     assert not Path("case-marker").exists()
     assert config() == data["original_hashes"] and versions() == data["original_versions"]

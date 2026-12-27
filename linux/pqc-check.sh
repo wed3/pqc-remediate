@@ -957,7 +957,7 @@ def validate(candidate):
 
 
 # Reviewed records only. Keep this JSON literal on one line for the validator.
-BUNDLED_JSON = r'[{"distro":"debian","codename":"bookworm","package":"openssh-client:amd64","version":"1:10.0p1-7~bpo12+1","sha256":"8de7af71a08bd3ffec0f00621d7389fb53194245689ece0e0d1e92fe30e5caa5","algorithm":"mlkem768x25519-sha256","supported":true,"scope":"ssh_only","runtime":{"libssl3:amd64":"3.0.22-1~deb12u2","openssl:amd64":"3.0.22-1~deb12u2"},"transaction":{"openssh-client:amd64":{"version":"1:10.0p1-7~bpo12+1","sha256":"8de7af71a08bd3ffec0f00621d7389fb53194245689ece0e0d1e92fe30e5caa5"},"openssh-server:amd64":{"version":"1:10.0p1-7~bpo12+1","sha256":"b773deb955342131cbe0bc254421fcd5ff4c39ee2db8dfd4f98ac53fa07b75a4"},"openssh-sftp-server:amd64":{"version":"1:10.0p1-7~bpo12+1","sha256":"b2d13f03eefc4847c21a27732c8e2efdfe950e62d2f31b8541f442b4286a8c0f"}},"expires":1800944972,"observation":{"environment":"qemu-amd64","tested":1798355657,"commit":"5b844671a2c3bceb0237ec647cfb0ab1d7491b0e","run":"52072928970","ssh":"mlkem768x25519-sha256","tls":"X25519","before":{"openssh-client:amd64":"1:9.2p1-2+deb12u10","openssh-server:amd64":"1:9.2p1-2+deb12u10","openssh-sftp-server:amd64":"1:9.2p1-2+deb12u10"}}},{"distro":"debian","codename":"bookworm","package":"openssh-server:amd64","version":"1:10.0p1-7~bpo12+1","sha256":"b773deb955342131cbe0bc254421fcd5ff4c39ee2db8dfd4f98ac53fa07b75a4","algorithm":"mlkem768x25519-sha256","supported":true,"scope":"ssh_only","runtime":{"libssl3:amd64":"3.0.22-1~deb12u2","openssl:amd64":"3.0.22-1~deb12u2"},"transaction":{"openssh-client:amd64":{"version":"1:10.0p1-7~bpo12+1","sha256":"8de7af71a08bd3ffec0f00621d7389fb53194245689ece0e0d1e92fe30e5caa5"},"openssh-server:amd64":{"version":"1:10.0p1-7~bpo12+1","sha256":"b773deb955342131cbe0bc254421fcd5ff4c39ee2db8dfd4f98ac53fa07b75a4"},"openssh-sftp-server:amd64":{"version":"1:10.0p1-7~bpo12+1","sha256":"b2d13f03eefc4847c21a27732c8e2efdfe950e62d2f31b8541f442b4286a8c0f"}},"expires":1800944972,"observation":{"environment":"qemu-amd64","tested":1798355657,"commit":"5b844671a2c3bceb0237ec647cfb0ab1d7491b0e","run":"52072928970","ssh":"mlkem768x25519-sha256","tls":"X25519","before":{"openssh-client:amd64":"1:9.2p1-2+deb12u10","openssh-server:amd64":"1:9.2p1-2+deb12u10","openssh-sftp-server:amd64":"1:9.2p1-2+deb12u10"}}}]'
+BUNDLED_JSON = r'[]'
 
 
 def unique_fields(pairs):
@@ -1028,6 +1028,55 @@ def linked_library():
     if owners.get("crypto") == owners.get("ssl"):
         return owners.get("crypto")
     return None
+
+
+# Embedded for standalone deployment. Source parity checked by offline tests.
+SUPPORT = json.loads(r'{"schema":1,"reviewed":"2026-12-27","review_until":"2027-03-27","architectures":["amd64","arm64"],"components":["main"],"suites":["","-security","-updates","-backports"],"families":{"openssh":{"source":"openssh","binaries":["openssh-client","openssh-server","openssh-sftp-server"],"requires":["openssh-client","openssh-server","openssh-sftp-server"],"probe":"mlkem768x25519-sha256"},"openssl":{"source":"openssl","binaries":["openssl","libssl3","libssl3t64","openssl-provider-legacy"],"requires":["openssl"],"probe":"X25519MLKEM768"}},"vendors":{"debian":{"origin":"Debian","backports_origin":"Debian Backports","keyring":"/usr/share/keyrings/debian-archive-keyring.gpg","archive":"https://deb.debian.org/debian","security":"https://deb.debian.org/debian-security","releases":{"bookworm":{"version":"12","alias":"oldstable","standard_end":"2026-07-11","extended_end":"2028-06-30","backports_end":"2026-08-09","extended":"Debian LTS","packages":{"openssh":"limited_support","openssl":"limited_support"}},"trixie":{"version":"13","alias":"stable","standard_end":"2028-08-09","extended_end":"2030-06-30","extended":"Debian LTS","packages":{"openssh":"supported","openssl":"supported"}}}},"ubuntu":{"origin":"Ubuntu","backports_origin":"Ubuntu","keyring":"/usr/share/keyrings/ubuntu-archive-keyring.gpg","archive":"https://archive.ubuntu.com/ubuntu","security":"https://security.ubuntu.com/ubuntu","ports":{"arm64":"https://ports.ubuntu.com/ubuntu-ports"},"releases":{"jammy":{"version":"22.04","standard_end":"2027-04-30","extended":"Ubuntu Pro entitlement unverified","packages":{"openssh":"supported","openssl":"supported"}},"noble":{"version":"24.04","standard_end":"2029-04-30","extended":"Ubuntu Pro entitlement unverified","packages":{"openssh":"supported","openssl":"supported"}},"resolute":{"version":"26.04","standard_end":"2031-04-30","extended":"Ubuntu Pro entitlement unverified","packages":{"openssh":"supported","openssl":"supported"}}}}}}')
+
+
+def assess_support(policy, vendor, code, arch, suite, component, source, binary, day):
+    release = policy["vendors"].get(vendor, {}).get("releases", {}).get(code, {})
+    distribution = "unknown"
+    if release and day <= release["standard_end"]:
+        distribution = "supported"
+    elif release and day <= release.get("extended_end", ""):
+        distribution = "limited_support"
+    elif release and release.get("extended_end"):
+        distribution = "end_of_life"
+    suites = {code + suffix for suffix in policy["suites"]}
+    channel = distribution if suite in suites and component in policy["components"] else "unknown"
+    backport = suite == code + "-backports"
+    if backport:
+        channel = ("end_of_life" if day > release.get("backports_end", "9999-12-31")
+                   else "limited_support")
+    if suite in ("archive", "snapshot"):
+        channel = "archived"
+    architecture = "supported" if arch in policy["architectures"] else "unknown"
+    package = release.get("packages", {}).get(source, "unknown")
+    if binary not in policy["families"].get(source, {}).get("binaries", []) or backport:
+        package = "unknown"
+    package = release.get("exceptions", {}).get(binary, package)
+    review = "supported" if policy["reviewed"] <= day <= policy["review_until"] else "unknown"
+    layers = (distribution, channel, architecture, package, review)
+    status = next((s for s in ("archived", "end_of_life", "unknown", "limited_support")
+                   if s in layers), "supported")
+    return dict(status=status, suite=suite, suite_support=channel, distribution=distribution,
+                architecture=architecture, package=package, review=review,
+                extended=release.get("extended", "unknown") if not backport else "ineligible",
+                eligible=all(s == "supported" for s in layers))
+
+
+def maintenance(pkg):
+    distro, code = release()
+    day = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    candidate = pkg.candidate
+    result = []
+    for index, _ in candidate._cand.file_list:
+        # Use the same suite identifier as authenticate(), never the APT pin.
+        suite = Path(index.filename).name.partition("_dists_")[2].partition("_")[0]
+        result.append(assess_support(SUPPORT, distro, code, candidate.architecture, suite,
+                                     index.component, candidate.source_name, pkg.name, day))
+    return result
 
 
 def plan(cache):
@@ -1107,7 +1156,14 @@ def plan(cache):
         if installed and cap is None and (name in BASE or LIB.fullmatch(name)):
             unknown.append(name)
             log("WARN", name + ": ML-KEM capability unknown")
+        lifecycle = maintenance(pkg) if reason == "upgrade available" else []
+        if (name in missing or library) and reason == "upgrade available" and (
+                not lifecycle or any(not m["eligible"] for m in lifecycle)):
+            detail = ", ".join(m["suite"] + " " + m["status"] for m in lifecycle) or "unknown"
+            blocked.append(name + ": security maintenance blocked (" + detail +
+                           "). Keep vendor security updates and review a supported distribution upgrade.")
         rows[name] = dict(installed=installed, candidate=available, reason=reason, capability=cap,
+                          maintenance=lifecycle,
                           upgrade_purpose=purpose, candidate_capability=assessment,
                           candidate_sha256=cand.record.get("SHA256") if assessment else None)
         log("WARN" if action == "audit" and installed and cap is False else "INFO",
@@ -1165,6 +1221,10 @@ def plan(cache):
             continue
         try:
             validate(pkg.candidate)
+            change["authenticated"] = True
+            support = change["maintenance"] = maintenance(pkg)
+            if not support or any(not m["eligible"] for m in support):
+                blocked.append(pkg.name + ": destination security maintenance not established")
             change["sources"] = sorted((o.site, o.archive, o.component) for o in pkg.candidate.origins)
             change["sha256"] = pkg.candidate.record["SHA256"]
         except (ValueError, OSError, KeyError) as error:
@@ -1307,6 +1367,8 @@ def workflow():
         raise RuntimeError("insufficient privileges: --upgrade --apply requires root")
     first = plan(apt.Cache(memonly=True))
     if first["blocked"]:
+        if any("security maintenance" in reason for reason in first["blocked"]):
+            report["remediation"] = "blocked_security_lifecycle"
         report["package_status"] = "blocked"
         log("INFO", "Resolve blockers and rerun --upgrade --dry-run before applying")
         for reason in first["blocked"]:

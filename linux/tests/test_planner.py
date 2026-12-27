@@ -17,7 +17,9 @@ SOURCE = SCRIPT.read_text().split("<<'PYAPT'\n")[1].split("\nPYAPT")[0]
 
 
 def package(name="openssl", old="1", new="2"):
-    candidate = NS(version=new, downloadable=True, record={"SHA256": "a" * 64},
+    index = NS(filename="deb.debian.org_debian_dists_trixie_main_binary-amd64_Packages", component="main")
+    candidate = NS(architecture="amd64", source_name="openssh" if name.startswith("openssh") else "openssl",
+                   _cand=NS(file_list=[(index, 0)]), version=new, downloadable=True, record={"SHA256": "a" * 64},
                    origins=[NS(trusted=True, archive="stable", site="deb.debian.org", component="main")])
     pkg = NS(name=name, fullname=name + ":amd64", installed=NS(version=old) if old else None,
              is_installed=bool(old), candidate=candidate, versions=[candidate],
@@ -55,6 +57,9 @@ class Planner(unittest.TestCase):
         self.one = Cache(package())
         self.two = Cache(package())
         self.final = Cache(package(old="2"))
+        # Synthetic supported transaction tests must not expire with the policy.
+        if self._testMethodName != "test_reviewed_bookworm_bundle":
+            g["maintenance"] = lambda pkg: [{"eligible": True}]
         self.read_lab = g["lab_results"]
         records = [dict(distro="debian", codename="trixie", package=name + ":amd64",
                         version="2", sha256="a" * 64, supported=True,
@@ -74,7 +79,9 @@ class Planner(unittest.TestCase):
 
     def test_reviewed_bookworm_bundle(self):
         g = self.g
-        records = json.loads(g["BUNDLED_JSON"])
+        self.assertEqual(json.loads(g["BUNDLED_JSON"]), [])
+        records = json.loads((SCRIPT.parents[1]/"compatibility/history/bookworm.json").read_text())
+        g["BUNDLED_JSON"] = json.dumps(records)
         self.assertEqual({r["package"] for r in records}, {"openssh-client:amd64", "openssh-server:amd64"})
         self.assertEqual(hashlib.sha256(json.dumps(records, indent=2).encode()).hexdigest(),
                          "44578ec465bfa01005220c35a249b95dce8e0f44e99334546355a38e0ca76947")
@@ -90,6 +97,7 @@ class Planner(unittest.TestCase):
             for name, identity in records[0]["transaction"].items():
                 pkg = package(name.split(":")[0], observation["before"][name], identity["version"])
                 pkg.candidate.record["SHA256"] = identity["sha256"]
+                pkg.candidate._cand.file_list[0][0].filename = "deb.debian.org_debian_dists_bookworm-backports_main_binary-amd64_Packages"
                 packages.append(pkg)
             packages.extend(package(n.split(":")[0], v, v) for n, v in records[0]["runtime"].items())
             client, server, sftp, lib, _ = packages
@@ -106,8 +114,19 @@ class Planner(unittest.TestCase):
 
         with patch.object(time, "time", return_value=observation["tested"] + 1):
             plan = simulate()
-            self.assertFalse(plan["blocked"])
+            self.assertIn("end_of_life", str(plan["blocked"]))
             self.assertEqual(plan["scope"], "ssh_only")
+            self.assertTrue(all(c["authenticated"] and not c["maintenance"][0]["eligible"]
+                                for c in plan["transaction"]))
+            self.assertEqual(plan["packages"]["openssh-client"]["candidate_capability"], "confirmed")
+            g["BUNDLED_JSON"] = "[]"
+            g["lab_results"].return_value = records
+            self.assertIn("security maintenance", str(simulate()["blocked"]))
+            g["lab_results"].return_value = []
+            g["BUNDLED_JSON"] = json.dumps(records)
+            # Separately exercise evidence matching with maintenance simulated.
+            g["maintenance"] = lambda pkg: [{"eligible": True}]
+            self.assertFalse(simulate()["blocked"])
             self.assertEqual(len(plan["transaction"]), 3)
             for mismatch in ("hash", "before", "candidate", "runtime"):
                 self.assertTrue(simulate(mismatch)["blocked"], mismatch)

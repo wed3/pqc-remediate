@@ -274,10 +274,8 @@ def main():
     mode.add_argument("--all", action="store_true")
     mode.add_argument("--distro", choices=IMAGES)
     parser.add_argument("--keep-failed", action="store_true")
-    parser.add_argument("--scenario", choices=["smoke", "full", "migration", "recovery", "renewal"], default="full")
+    parser.add_argument("--scenario", choices=["smoke", "full", "migration", "recovery"], default="full")
     args = parser.parse_args()
-    if args.scenario == "renewal" and args.distro != "debian12":
-        parser.error("renewal requires --distro debian12")
     if STATE.is_symlink():
         raise RuntimeError("unsafe state directory")
     if args.destroy:

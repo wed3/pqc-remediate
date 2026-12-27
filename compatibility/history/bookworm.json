@@ -1,0 +1,86 @@
+[
+  {
+    "distro": "debian",
+    "codename": "bookworm",
+    "package": "openssh-client:amd64",
+    "version": "1:10.0p1-7~bpo12+1",
+    "sha256": "8de7af71a08bd3ffec0f00621d7389fb53194245689ece0e0d1e92fe30e5caa5",
+    "algorithm": "mlkem768x25519-sha256",
+    "supported": true,
+    "scope": "ssh_only",
+    "runtime": {
+      "libssl3:amd64": "3.0.22-1~deb12u2",
+      "openssl:amd64": "3.0.22-1~deb12u2"
+    },
+    "transaction": {
+      "openssh-client:amd64": {
+        "version": "1:10.0p1-7~bpo12+1",
+        "sha256": "8de7af71a08bd3ffec0f00621d7389fb53194245689ece0e0d1e92fe30e5caa5"
+      },
+      "openssh-server:amd64": {
+        "version": "1:10.0p1-7~bpo12+1",
+        "sha256": "b773deb955342131cbe0bc254421fcd5ff4c39ee2db8dfd4f98ac53fa07b75a4"
+      },
+      "openssh-sftp-server:amd64": {
+        "version": "1:10.0p1-7~bpo12+1",
+        "sha256": "b2d13f03eefc4847c21a27732c8e2efdfe950e62d2f31b8541f442b4286a8c0f"
+      }
+    },
+    "expires": 1800944972,
+    "observation": {
+      "environment": "qemu-amd64",
+      "tested": 1798355657,
+      "commit": "5b844671a2c3bceb0237ec647cfb0ab1d7491b0e",
+      "run": "52072928970",
+      "ssh": "mlkem768x25519-sha256",
+      "tls": "X25519",
+      "before": {
+        "openssh-client:amd64": "1:9.2p1-2+deb12u10",
+        "openssh-server:amd64": "1:9.2p1-2+deb12u10",
+        "openssh-sftp-server:amd64": "1:9.2p1-2+deb12u10"
+      }
+    }
+  },
+  {
+    "distro": "debian",
+    "codename": "bookworm",
+    "package": "openssh-server:amd64",
+    "version": "1:10.0p1-7~bpo12+1",
+    "sha256": "b773deb955342131cbe0bc254421fcd5ff4c39ee2db8dfd4f98ac53fa07b75a4",
+    "algorithm": "mlkem768x25519-sha256",
+    "supported": true,
+    "scope": "ssh_only",
+    "runtime": {
+      "libssl3:amd64": "3.0.22-1~deb12u2",
+      "openssl:amd64": "3.0.22-1~deb12u2"
+    },
+    "transaction": {
+      "openssh-client:amd64": {
+        "version": "1:10.0p1-7~bpo12+1",
+        "sha256": "8de7af71a08bd3ffec0f00621d7389fb53194245689ece0e0d1e92fe30e5caa5"
+      },
+      "openssh-server:amd64": {
+        "version": "1:10.0p1-7~bpo12+1",
+        "sha256": "b773deb955342131cbe0bc254421fcd5ff4c39ee2db8dfd4f98ac53fa07b75a4"
+      },
+      "openssh-sftp-server:amd64": {
+        "version": "1:10.0p1-7~bpo12+1",
+        "sha256": "b2d13f03eefc4847c21a27732c8e2efdfe950e62d2f31b8541f442b4286a8c0f"
+      }
+    },
+    "expires": 1800944972,
+    "observation": {
+      "environment": "qemu-amd64",
+      "tested": 1798355657,
+      "commit": "5b844671a2c3bceb0237ec647cfb0ab1d7491b0e",
+      "run": "52072928970",
+      "ssh": "mlkem768x25519-sha256",
+      "tls": "X25519",
+      "before": {
+        "openssh-client:amd64": "1:9.2p1-2+deb12u10",
+        "openssh-server:amd64": "1:9.2p1-2+deb12u10",
+        "openssh-sftp-server:amd64": "1:9.2p1-2+deb12u10"
+      }
+    }
+  }
+]

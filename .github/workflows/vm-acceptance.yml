@@ -11,7 +11,7 @@ on:
         options: [smoke, full, migration, recovery]
         default: smoke
   push:
-    branches: [feature/dependency-planner]
+    branches: [feature/compatibility-discovery]
     paths:
       - '.github/workflows/vm-acceptance.yml'
       - 'linux/tests/vm/*.py'
