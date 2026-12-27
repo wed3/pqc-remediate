@@ -1,0 +1,105 @@
+name: Compatibility testing
+on:
+  schedule:
+    - cron: '15 5 * * 2'
+    - cron: '15 6 1 * *'
+  workflow_dispatch:
+    inputs:
+      baseline:
+        type: choice
+        options: [services, minimal, previous, updated, cloud]
+        default: services
+      scenario:
+        type: string
+      incremental:
+        type: boolean
+      vm:
+        type: boolean
+      release:
+        type: choice
+        options: [all, bookworm, trixie, jammy, noble, resolute]
+        default: all
+      arch:
+        type: choice
+        options: [all, amd64, arm64]
+        default: all
+  push:
+    branches: [feature/compatibility-testing]
+    paths: ['compatibility/**', 'tools/**', '.github/workflows/compatibility-testing.yml']
+permissions:
+  contents: read
+concurrency:
+  group: compatibility-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  select:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - id: matrix
+        env:
+          RELEASE: ${{ inputs.release || 'all' }}
+          ARCH: ${{ inputs.arch || 'all' }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import os,json
+          config=json.load(open("compatibility/distributions.json"))
+          items=[dict(distro=v,release=c,arch=a) for v,d in config["vendors"].items()
+                 for c in d["releases"] for a in config["architectures"]
+                 if os.environ["RELEASE"] in ("all",c) and os.environ["ARCH"] in ("all",a)]
+          print("matrix="+json.dumps(items))
+          PY
+  laboratory:
+    needs: select
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.select.outputs.matrix) }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 40
+    env:
+      DISTRO: ${{ matrix.distro }}
+      RELEASE: ${{ matrix.release }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Obtain distribution keyrings
+        run: |
+          mkdir keys
+          if [ "$DISTRO" = debian ]; then
+            id=$(docker create debian:13 true)
+            trap 'docker rm "$id"' EXIT
+            docker cp -L "$id:/usr/share/keyrings/debian-archive-keyring.gpg" keys/debian-archive-keyring.gpg
+          else
+            cp /usr/share/keyrings/ubuntu-archive-keyring.gpg keys/
+          fi
+      - name: Discover in this job
+        run: |
+          python3 -B tools/discovery/discover.py --distro "$DISTRO" --release "$RELEASE" --arch "$ARCH" \
+            --cache "$RUNNER_TEMP/indexes" --keyrings keys --output discovery.json
+      - name: Test in disposable containers
+        env:
+          BASELINE: ${{ inputs.baseline || 'services' }}
+          SCENARIO: ${{ inputs.scenario }}
+        run: |
+          python3 -m venv checks
+          checks/bin/pip install jsonschema==4.23.0
+          checks/bin/python -B tools/compatibility/execute.py --baseline "$BASELINE" --scenario-id "$SCENARIO"
+      - if: always()
+        run: if test -f observations/summary.md; then cat observations/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: lab-${{ matrix.release }}-${{ matrix.arch }}
+          path: |
+            discovery.json
+            observations/
+          retention-days: 30
+          if-no-files-found: error
