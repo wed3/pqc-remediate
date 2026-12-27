@@ -1,0 +1,18 @@
+Package: openssl
+Architecture: @ARCH@
+Version: 1:1.0-1+deb12u1
+Source: openssl
+Size: 10
+SHA256: dde5deebba50e6f2e103a677d866d9ababd3e2b752eedbd018c624cadfdcfba3
+Filename: pool/openssl.deb
+Description: synthetic
+Depends: libssl3 (= 1:1.0-1+deb12u1)
+
+Package: libssl3
+Architecture: @ARCH@
+Version: 1:1.0-1+deb12u1
+Source: openssl
+Size: 10
+SHA256: a28064bbb133255874bcda8375684fec25702c55cfbefb61e185a8981f6ccd72
+Filename: pool/libssl3.deb
+Description: synthetic

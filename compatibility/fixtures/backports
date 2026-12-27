@@ -1,0 +1,27 @@
+Package: openssh-client
+Architecture: @ARCH@
+Version: 1:2.0-1~bpo12+1
+Source: openssh
+Size: 10
+SHA256: a120c194c10d432a017e95e7ebc972654a80d3e390c391d618283dede617656f
+Filename: pool/openssh-client.deb
+Description: synthetic
+
+Package: openssh-server
+Architecture: @ARCH@
+Version: 1:2.0-1~bpo12+1
+Source: openssh
+Size: 10
+SHA256: a7a6d1ccf546645d9f9745fab99590e4663ead645f7a46dd035f3450874f34c9
+Filename: pool/openssh-server.deb
+Description: synthetic
+Depends: openssh-client (= 1:2.0-1~bpo12+1), openssh-sftp-server (= 1:2.0-1~bpo12+1)
+
+Package: openssh-sftp-server
+Architecture: @ARCH@
+Version: 1:2.0-1~bpo12+1
+Source: openssh
+Size: 10
+SHA256: da326b84b3f60ad1b77a694dbd25e9bd51ef0fd8dd9759aecbeea1df2db5a4a8
+Filename: pool/openssh-sftp-server.deb
+Description: synthetic
