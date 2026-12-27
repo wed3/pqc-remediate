@@ -82,7 +82,10 @@ workflow automatically approves, merges, publishes or changes the evidence bundl
 A missing read permission, expired archive or rejected input fails the job visibly
 and leaves a fixed unavailable-review JSON/Markdown report and job summary when
 artifact storage is available. It contains no imported content or credentials;
-existing offline findings remain usable. Schedules take effect only on the default branch.
+existing offline findings remain usable. Schedules take effect only on the default branch. APT integration push checks
+are limited to Linux, compatibility and their workflow files; pull requests and
+manual dispatch retain full integration coverage. Pure review/docs changes still
+run the offline suite without repeating unrelated package installations.
 
 Independent reproduction is available through the Evidence reproduction workflow.
 Its default is dry-run. An explicit execute request selects at most two verified
