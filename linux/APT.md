@@ -4,19 +4,19 @@ This extension to [PQC-Readiness](https://github.com/stylersnico/PQC-Readiness)
 ships inside the GPL-3.0 Linux script. The original audit, configuration-only
 `--apply` and `--rollback` do not require the planner or Python.
 
-## Experimental v0.1.0 support matrix
+## APT support matrix
 
 These are amd64 observations for the tested distribution packages. Local policy,
 provider selection, services and archive contents can change the outcome.
 
 | Distribution | Tested path | Final exchange | Result |
 | --- | --- | --- | --- |
-| Debian 12 | Reviewed Bookworm SSH backport | ML-KEM SSH, X25519 TLS | Partial, exit 2 |
+| Debian 12 | Backport suspended | SNTRUP SSH, X25519 TLS | Blocked, exit 2 |
 | Debian 13 | Configuration only | ML-KEM SSH and TLS | Verified, exit 0 |
 | Ubuntu 24.04 | No eligible upgrade | SNTRUP SSH, X25519 TLS | Blocked, exit 2 |
 | Ubuntu 26.04 | Configuration only | ML-KEM SSH and TLS | Verified, exit 0 |
 
-Only Debian 12 has bundled package authorization. The normal system plan still
+There are no active bundled package authorizations. The normal system plan still
 requires every relevant capability. No source or pin is added by the CLI.
 
 ## Readiness reports
@@ -49,7 +49,7 @@ exchange does not authenticate an administrative login. Keep the original
 session open while verifying a second connection. Repeating the plan after
 this upgrade reports the remaining TLS blocker without reinstalling SSH.
 
-## Reviewed evidence and renewal
+## Historical evidence and current lifecycle gates
 
 [Run 52072928970](https://github.com/wed3/pqc-remediate/actions/runs/52072928970)
 produced the two SSH observations for commit
@@ -60,21 +60,20 @@ checked artifact 17961079543 and its successful recovery and reboot results.
 The SHA256 of the exact proposed.json is
 `44578ec465bfa01005220c35a249b95dce8e0f44e99334546355a38e0ca76947`.
 
-The client, server and SFTP companion must all move from
-`1:9.2p1-2+deb12u10` to `1:10.0p1-7~bpo12+1`. Every candidate digest
-must match, with openssl and libssl3 at `3.0.22-1~deb12u2`. The records
-expire at 2027-01-26 06:29:32 UTC. The scope is `ssh_only` and no
-administrator file is needed for this exact combination.
+The [historical records](../compatibility/history/bookworm.json) have
+been retired. The [security review](../docs/security/bookworm-backports.md)
+explains why fresh compatibility evidence cannot restore maintenance.
+The old scheduled renewal has been removed from this branch.
 
-The [renewal workflow](../.github/workflows/evidence-renewal.yml) runs each
-Monday at 05:23 UTC once present on the default branch. Manual dispatch
-also depends on default-branch availability. It can run on feature pushes
-that change the workflow, schema or evidence validator. A separate lab verifies authenticated
-candidates, simulates and installs only the three exact SSH packages with
-APT, measures negotiations, reboots and restores a snapshot. This lab
-can generate proposals after the old bundle expires. It never feeds the
-proposal to the remediation CLI. The production VM job separately exercises
-the bundled authorization and interactive confirmation.
+Before prompting and again under the APT locks, each planned package must
+pass the embedded maintenance policy. Inspect `plan.packages.*.maintenance`,
+`plan.transaction[].maintenance`, `plan.blocked` and `remediation`.
+A security block returns 2 and `blocked_security_lifecycle`. Only explicitly
+supported releases, suites, packages and architectures pass. Unknown,
+limited, archived, end-of-life and out-of-review states fail closed. This
+restriction applies to the optional PQC transaction. Continue ordinary
+distribution security maintenance. A separate configuration-only `--apply`
+remains available on capable systems. No downgrade runs automatically.
 
 Review only successful jobs. Independently reproduce the transaction, compare
 all before and after versions, SHA256 values, runtime, scope, time window,
@@ -160,7 +159,7 @@ cannot verify support.
 
 An administrator can provision `/etc/pqc-check-candidates.json` as a root-owned
 regular file with mode 0644. The planner never creates this file. It also
-reads reviewed records embedded in the script. The bundle contains two reviewed Debian 12 SSH records. This local file is a trust decision.
+reads reviewed records embedded in the script. The current production bundle is empty. This local file is a trust decision.
 Use only results from an isolated VM testing authenticated packages with
 matching distribution, codename, architecture, exact version and SHA256.
 Never copy a result between builds. The following legacy example is a template with
@@ -236,7 +235,7 @@ It cannot establish health of every worker, statically linked program,
 container or custom service. Reboot and restart findings require operator
 attention. A library version alone never establishes negotiated support.
 
-## Phase 1B trust and review
+## Evidence trust and review
 
 This backend is experimental. [The JSON Schema](evidence.schema.json) covers
 both legacy administrator assertions and complete records. Production uses
@@ -335,10 +334,9 @@ handshake does not establish that production services have restarted.
    configuration is skipped after package verification failure. Test upstream
    configuration rollback separately and restore snapshots for package recovery.
 
-## Phase 1C production acceptance
+## VM production acceptance
 
-[Run the VM suite](tests/vm/README.md) to exercise confirmation, the real
-installation path, independent negotiations and reboot. The host never
+[Run the VM suite](tests/vm/README.md) to exercise confirmation, package refusal, independent negotiations and reboot. The host never
 installs guest dependencies. The embedded list remains separate from all lab
 fixtures and proposals.
 

@@ -1,6 +1,15 @@
 # Changelog
 
-## Experimental v0.1.0 (unreleased)
+## Unreleased
+
+* Suspended the Debian 12 OpenSSH backport and its scheduled renewal.
+  [Security review and guidance for v0.1.0](docs/security/bookworm-backports.md).
+* Require continued security maintenance independently of package signatures
+  and compatibility observations, including resolver-added dependencies.
+* Added isolated [repository discovery](docs/compatibility-discovery.md)
+  for Debian and Ubuntu amd64 and arm64.
+
+## Experimental v0.1.0
 
 This version describes the experimental APT extension. The upstream script
 version and licensing remain separate.
@@ -16,5 +25,5 @@ version and licensing remain separate.
 * Added scheduled proposal generation, bundle-only VM acceptance, jsonschema
   preflight and safer temporary files for Linux JSON reports.
 
-See the [APT support matrix](linux/APT.md#experimental-v010-support-matrix)
+See the [APT support matrix](linux/APT.md#apt-support-matrix)
 for tested combinations, evidence expiration and limitations.

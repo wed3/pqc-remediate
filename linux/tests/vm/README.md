@@ -64,18 +64,16 @@ certificates post-quantum.
 
 | Guest | Expected exercise |
 | --- | --- |
-| Debian 12 | OpenSSH 9.2 to signed Bookworm backports 10.0 with bundled evidence only. TLS remains classical. |
+| Debian 12 | Expect BLOCKED_SECURITY_LIFECYCLE before confirmation. Stock SNTRUP and classical TLS remain unchanged. |
 | Debian 13 and Ubuntu 26.04 | Installed hybrid capability, deliberately classical nginx configuration and SSH preference repair, strict SSH after rollback. |
 | Ubuntu 24.04 | Legacy blocker. Verify unchanged packages and configuration. |
 
-The Bookworm lab pin targets only the three OpenSSH packages in the same
-release. The production path uses only the reviewed embedded records. The fixture
-supplies negative tests for stale and conflicting administrator evidence.
-Check it with `python3 linux/validate_evidence.py linux/tests/vm/bookworm-lab.json`.
-If the archive changes, investigate and repeat isolated binary and handshake
-probes before replacing it. Never extend dates to obtain a pass. Historical
-snapshots outside the freshness window cannot authorize an installation.
-Do not copy the fixture to a production host.
+The Bookworm pin exposes the retired candidate solely to verify refusal.
+Test a matching administrator assertion, an expired one and conflicting
+claims. The original [migration](../../../docs/security/bookworm-backports.md)
+is historical. Package-install fault tests require an eligible transaction
+and are skipped while none is authorized. Never extend a fixture to
+override a maintenance block.
 
 ## Reports and recovery
 
@@ -102,7 +100,7 @@ remove the obstruction, free disk space or wait for locks, inspect
 then rerun the dry run and live checks. Never delete lock files or assume
 configuration rollback can downgrade a package. The harness independently
 boots another overlay from the powered-off provisioned baseline and checks
-versions, configuration and marker absence. Debian 12 fault probes use
+versions, configuration and marker absence. Historical Debian 12 fault probes used
 a small archive filesystem, a pre-unpack abort and a temporarily unusable
 installed client on this separate overlay. This does not model power loss
 halfway through dpkg. Deleted library detection uses a real extra nginx
@@ -115,12 +113,3 @@ the selected scenario. EXPECTED_UNSUPPORTED verifies a negative case.
 PARTIALLY_VERIFIED requires inspection of remaining gaps. FAILED and
 INFRASTRUCTURE_BLOCKED fail the job. Treat unselected or unexecuted cases
 as SKIPPED. Review proposals using the [APT guide](../../APT.md).
-
-## Independent renewal
-
-Run `./linux/tests/vm/run.sh --distro debian12 --scenario renewal` from a
-clean checkout. This lab installs signed candidates inside a disposable VM
-using apt-get independently of the production authorization path. Inspect
-`proposed.json` and `result.json` together after a successful run. Only the
-normal migration and full scenarios demonstrate production CLI authorization.
-Follow the [review procedure](../../APT.md#reviewed-evidence-and-renewal).

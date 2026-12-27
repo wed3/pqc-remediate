@@ -38,6 +38,8 @@ To review and confirm the upgrade:
 sudo ./linux/pqc-check.sh --upgrade --apply --json result.json
 ```
 
+The [Debian 12 backport](docs/security/bookworm-backports.md) is blocked because its update period ended. If you use v0.1.0, skip that upgrade.
+
 After you confirm, the script checks the plan again before installing anything. Package versions, hashes, and runtime libraries must match a reviewed test record.
 
 See the [APT guide](linux/APT.md) for dependencies, compatibility records and recovery.
@@ -46,12 +48,12 @@ See the [APT guide](linux/APT.md) for dependencies, compatibility records and re
 
 | System | Changes | SSH | TLS |
 | --- | --- | --- | --- |
-| Debian 12 | OpenSSH 9.2 -> 10.0 from backports | Hybrid ML-KEM | X25519 |
+| Debian 12 | Backport blocked | Hybrid SNTRUP | X25519 |
 | Debian 13 | Config only | Hybrid ML-KEM | Hybrid ML-KEM |
 | Ubuntu 24.04 | No eligible upgrade | Hybrid SNTRUP | X25519 |
 | Ubuntu 26.04 | Config only | Hybrid ML-KEM | Hybrid ML-KEM |
 
-Debian 12 already used hybrid SNTRUP for SSH. The backport switched SSH to ML-KEM, but TLS still used classical X25519. That's why the script returned `2` even though the packages installed successfully.
+The earlier Debian 12 test switched SSH to ML-KEM. The backports update period ended and Debian LTS excludes backports, so the current test checks that the script leaves the packages alone.
 
 These results cover key exchange only. SSH authentication and TLS certificate signatures are separate.
 
