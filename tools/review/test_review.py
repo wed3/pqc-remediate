@@ -335,3 +335,19 @@ class IndependentRuns(unittest.TestCase):
         repeat["experiment"] = source["experiment"]
         report = review(items, NOW, True, lambda *a: [])
         self.assertFalse(any(r.get("independent_corroboration") for r in report["observations"]))
+
+class FailedMeasurements(unittest.TestCase):
+    def test_successful_loopback_probes_cannot_hide_service_or_infrastructure_failure(self):
+        fixture = test_lab.Records()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        record = fixture.r
+        for key in "BC":
+            record[key]["ssh"] = sample(M, X)
+        record["outcomes"] = outcomes(record)
+        for status, category, expected in (("infrastructure_failure", "infrastructure", "insufficient_evidence"),
+                                           ("service_regression", "negative", "regressions")):
+            record.update(status=status, category=category)
+            result = review([dict(name="failed", record=record, archive=None)], NOW, True, lambda *a: [])
+            self.assertEqual(result["observations"][0]["category"], expected)
+            self.assertEqual(result["proposals"], 0)

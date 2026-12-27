@@ -61,6 +61,7 @@ def inspect(item, now, verify=False, verifier=provenance.check):
     record = item["record"]
     result = dict(id=digest(record), category="invalid", findings=[], outcomes={},
                   expires=record.get("expires"), sources=[item["name"]],
+                  archives=[item["archive"]] if item["archive"] else [],
                   provenance="unverified", production_authorized=False)
     try:
         jsonschema.validate(record, load(DATA / "schemas/observation.json"))
@@ -96,6 +97,8 @@ def inspect(item, now, verify=False, verifier=provenance.check):
                    else ["independent GitHub provenance not verified (offline)"])
         result["provenance"] = "verified" if not missing else "unverified"
         result["findings"].extend(missing)
+        if re.fullmatch(r"[1-9][0-9]{0,19}", record["workflow"]):
+            result["source_url"] = f"https://github.com/{provenance.REPO}/actions/runs/{record['workflow']}"
         if record["expires"] <= now:
             result["category"] = "expired"
         elif not current_lifecycle or record["status"] == "blocked_security_lifecycle":
@@ -103,6 +106,9 @@ def inspect(item, now, verify=False, verifier=provenance.check):
         elif record.get("synthetic") is True or record.get("fixture") is True:
             result["category"] = "insufficient_evidence"
             result["findings"].append("synthetic results are test-only")
+        elif record["status"] not in ("measured", "control"):
+            result["category"] = ("regressions" if record["status"] in (
+                "service_regression", "capability_regression") else "insufficient_evidence")
         elif not measured:
             result["category"] = "insufficient_evidence"
         else:
@@ -152,6 +158,8 @@ def review(items, now, verify=False, verifier=provenance.check, *, superseded=()
         key = digest(item["record"])
         if key in rows:
             rows[key]["sources"].append(item["name"])
+            if item["archive"] and item["archive"] not in rows[key]["archives"]:
+                rows[key]["archives"].append(item["archive"])
             continue
         inspected = inspect(item, now, verify, verifier)
         # Changing only run/time labels cannot turn a copy into fresh evidence.
@@ -160,9 +168,13 @@ def review(items, now, verify=False, verifier=provenance.check, *, superseded=()
         if inspected["category"] != "invalid" and semantic in measurements:
             original = rows[measurements[semantic]]
             original["sources"].append(item["name"])
+            if item["archive"] and item["archive"] not in original["archives"]:
+                original["archives"].append(item["archive"])
             original["expires"] = min(original["expires"], inspected["expires"])
             if inspected["category"] == "expired":
                 original["category"] = "expired"
+                if "checks" in original:
+                    original["checks"]["clock"] = "expired"
             continue
         rows[key] = inspected
         if inspected["category"] != "invalid":
