@@ -59,7 +59,7 @@ def container(s, keep):
             s["release"],
             s["baseline"],
             timeout=800,
-            stdout=sys.stderr,
+            capture_output=True,
         )
         result = json.loads(
             call(
@@ -119,6 +119,12 @@ def main():
         else:
             try:
                 result = container(s, args.keep_failed)
+            except sp.CalledProcessError as exc:
+                result = dict(
+                    status="infrastructure_failure",
+                    reason="guest process failed",
+                    detail=((exc.stdout or "")[-400:] + (exc.stderr or "")[-500:]),
+                )
             except Exception as exc:
                 result = dict(status="infrastructure_failure", reason=str(exc)[:250])
         row = finalize(s, result, commit, ARCH, now)

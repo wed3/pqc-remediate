@@ -28,7 +28,7 @@ def simulate(text, expected):
         not re.search("^(Remv|Purg) ", text, re.M)
         and len(rows) == len(expected) == len(re.findall("^Inst ", text, re.M))
         and dict(rows) == expected,
-        "unexpected dependency changes",
+        "unexpected dependency changes " + str(rows),
     )
 
 

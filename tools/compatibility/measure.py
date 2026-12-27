@@ -25,6 +25,8 @@ def find(pattern, text):
 
 def initialize():
     Path("/run/sshd").mkdir(exist_ok=True)
+    Path("/run/sshd").chmod(0o755)
+    Path("/lab").chmod(0o755)
     run("ssh-keygen", "-A")
     run("ssh-keygen", "-q", "-N", "", "-t", "ed25519", "-f", "/lab/user")
     run(
