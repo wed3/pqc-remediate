@@ -29,7 +29,16 @@ def virtual(s, args):
     result = dict(status="infrastructure_failure", environment=acceleration, reason="VM provisioning failed")
 
     def exercise(g, args, distro, report, out):
-        g.boot("boot.img", True)
+        try:
+            g.boot("boot.img", True)
+        except RuntimeError:
+            if g.accel != "kvm" or g.proc.poll() is None:
+                raise
+            # Only retry a failed initial launch. Never replay a transaction.
+            g.accel = "tcg"
+            result.update(environment="tcg", fallback="KVM exited before readiness")
+            report["acceleration"] = "tcg"
+            g.boot("boot.img", True)
         report["stage"] = "provision"
         result.update(image=report["digest"], guest="amd64")
 
@@ -57,7 +66,9 @@ def virtual(s, args):
             )
 
         result["cloud_state"] = read("print(json.dumps(state()))")
-        remote(f'env NEEDRESTART_MODE=a bash provision.sh amd64 {s["release"]} {s["baseline"]} {g.work.name}')
+        remote(
+            f'env NEEDRESTART_MODE=a bash provision.sh amd64 {s["release"]} {s["baseline"]} {g.work.name} {s["family"]}'
+        )
         remote("systemctl enable --now nginx ssh")
         baseline = read("print(json.dumps(state()))")
         g.halt()

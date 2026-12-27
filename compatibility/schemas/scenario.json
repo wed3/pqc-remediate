@@ -1,0 +1,31 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "title":"Disposable APT scenario v1",
+  "type":"object",
+  "additionalProperties":false,
+  "required":["schema","id","transaction","distro","release","arch","baseline","stock","changes","eligible","family","repositories","policy","runtime","tests","resources","production_authorized"],
+  "properties":{
+    "schema":{"const":1},
+    "id":{"$ref":"#/$defs/hash"},
+    "transaction":{"$ref":"#/$defs/hash"},
+    "policy":{"$ref":"#/$defs/hash"},
+    "distro":{"enum":["debian12","debian13","ubuntu2204","ubuntu2404","ubuntu2604"]},
+    "release":{"enum":["bookworm","trixie","jammy","noble","resolute"]},
+    "arch":{"enum":["amd64","arm64"]},
+    "baseline":{"enum":["minimal","services","previous","updated","cloud"]},
+    "stock":{"type":"object","minProperties":1,"additionalProperties":{"type":"string"}},
+    "changes":{"type":"object","minProperties":1,"maxProperties":128,"additionalProperties":{
+      "type":"object","additionalProperties":false,"required":["before","after","sha256","sources"],
+      "properties":{"before":{"type":["string","null"]},"after":{"type":"string"},"sha256":{"$ref":"#/$defs/hash"},
+        "sources":{"type":"array","minItems":1,"items":{"type":"object","required":["suite","status","eligible"]}}}
+    }},
+    "eligible":{"type":"boolean"},
+    "family":{"enum":["openssh","openssl"]},
+    "repositories":{"type":"object","additionalProperties":{"type":"object","required":["url","origin","suite","signed_suite","sha256","authenticated"],"properties":{"sha256":{"$ref":"#/$defs/hash"},"authenticated":{"const":true}}}},
+    "runtime":{"type":"array","items":{"type":"string"}},
+    "tests":{"type":"array","items":{"type":"string"}},
+    "resources":{"type":"object","required":["cpus","memory_mib"]},
+    "production_authorized":{"const":false}
+  },
+  "$defs":{"hash":{"type":"string","pattern":"^[0-9a-f]{64}$"}}
+}

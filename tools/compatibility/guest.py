@@ -109,11 +109,16 @@ def lab(s, r):
     r.update(guest=arch, before=state(), stage="baseline")
     initialize()
     r["A"] = probe()
+    if s["baseline"] == "services":
+        r["restricted"] = probe(legacy=True)
     r["D"] = probe(True)
     if s["baseline"] in ("updated", "cloud"):
         r.update(status="control", reason=s["baseline"] + " configuration control", C=r["D"], B=r["A"])
         return
     policy = json.loads(Path("distributions.json").read_text())
+    r["stage"] = "availability"
+    for name, x in s["changes"].items():
+        check(r["before"].get(name) == x["before"], "release revision unavailable")
     r["stage"] = "authentication"
     cache = apt.Cache()
     expected = verified(cache, s, policy, arch)
@@ -167,6 +172,7 @@ if __name__ == "__main__":
         result.update(
             status={
                 "authentication": "blocked_authentication",
+                "availability": "unavailable_packages",
                 "simulation": "incompatible_transaction",
                 "install": "incompatible_transaction",
                 "services": "service_regression",

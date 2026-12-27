@@ -36,6 +36,7 @@ def generate(report, baseline="services", today=None):
     today = today or dt.datetime.now(dt.timezone.utc).date()
     jsonschema.validate(report, load(DATA / "report.schema.json"))
     require(not report["fixture"] and baseline in BASELINES and report["results"], "invalid report")
+    validator = jsonschema.Draft202012Validator(load(DATA / "schemas/scenario.json"))
     seen = {}
     for row in report["results"]:
         v, c, a = [row[k] for k in ("distro", "release", "arch")]
@@ -59,6 +60,7 @@ def generate(report, baseline="services", today=None):
                 r["authenticated"] is True
                 and r["suite"] == c + suffix
                 and suffix in POLICY["suites"]
+                and r["signed_suite"] == vendor["releases"][c].get("alias", c) + suffix
                 and r["url"] == url
                 and r["component"] == "main"
                 and r["origin"] == vendor["backports_origin" if suffix == "-backports" else "origin"],
@@ -76,7 +78,8 @@ def generate(report, baseline="services", today=None):
             for change in plan["changes"]:
                 n, b, h = change["binary"], change["after"], change["sha256"]
                 require(
-                    n not in changes
+                    re.fullmatch("[a-z0-9][a-z0-9.+-]*", n)
+                    and n not in changes
                     and change["before"] == stock.get(n)
                     and re.fullmatch("[0-9][A-Za-z0-9.+:~-]*", b),
                     "invalid change",
@@ -135,9 +138,10 @@ def generate(report, baseline="services", today=None):
                     "reboot",
                     "restore",
                 ],
-                resources={"cpus": 2, "memory_mib": 2048},
+                resources={"cpus": 2, "memory_mib": 3072},
                 production_authorized=False,
             )
+            validator.validate(scenario)
             require(seen.setdefault(sid, scenario) == scenario, "ambiguous scenario")
     return list(sorted(seen.values(), key=lambda s: s["id"]))
 

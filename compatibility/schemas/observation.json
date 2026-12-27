@@ -1,0 +1,22 @@
+{
+  "$schema":"https://json-schema.org/draft/2020-12/schema",
+  "title":"Unreviewed APT lab observation v1",
+  "type":"object",
+  "required":["schema","scenario","commit","workflow","host","environment","timestamp","expires","status","category","trusted","production_authorized","limitations","reboot","continuity","idempotent"],
+  "properties":{
+    "schema":{"const":1},
+    "scenario":{"type":"object","required":["id","schema","production_authorized"],"properties":{"schema":{"const":1},"production_authorized":{"const":false}}},
+    "commit":{"type":"string","pattern":"^[0-9a-f]{40}$"},
+    "workflow":{"type":"string"},
+    "environment":{"enum":["metadata_only","native_container","tcg","kvm"]},
+    "timestamp":{"type":"integer","minimum":1},
+    "expires":{"type":"integer"},
+    "trusted":{"const":false},
+    "production_authorized":{"const":false},
+    "category":{"enum":["configuration","transaction","negative","infrastructure"]},
+    "status":{"enum":["measured","control","blocked_security_lifecycle","blocked_authentication","incompatible_transaction","unavailable_packages","infrastructure_failure","service_regression","capability_regression","inconclusive","deferred"]}
+  },
+  "if":{"properties":{"status":{"const":"measured"}}},
+  "then":{"required":["A","B","C","D","before","after","outcomes","installed","attempted","guest"],
+    "properties":{"installed":{"const":true},"attempted":{"const":true},"category":{"const":"transaction"}}}
+}

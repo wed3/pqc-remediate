@@ -58,6 +58,8 @@ def container(s, keep):
             ARCH,
             s["release"],
             s["baseline"],
+            "container",
+            s["family"],
             timeout=800,
             capture_output=True,
         )
@@ -75,6 +77,9 @@ def container(s, keep):
                 timeout=700,
             ).stdout
         )
+        result["image"] = call(
+            "docker", "inspect", "--format", "{{.Image}}", cid, stdout=sp.PIPE
+        ).stdout.strip()
         ok = result["status"] in ("measured", "control")
         return result
     finally:
@@ -86,7 +91,8 @@ def container(s, keep):
 
 
 def main():
-    from report import finalize, summary
+    from observations import finalize, summary
+    from evidence import recent, validate
 
     parser = options()
     parser.add_argument("--keep-failed", action="store_true")
@@ -118,6 +124,8 @@ def main():
                     )
                 ),
             )
+        elif args.incremental and not args.vm and recent(args.incremental, s, now):
+            result = dict(status="deferred", reason="recent matching container observation; no retest")
         elif s["arch"] != ARCH or (args.baseline == "cloud" and not args.vm) or (args.vm and ARCH != "amd64"):
             result = dict(status="unavailable_packages", reason="requires native runner or cloud VM")
         else:
@@ -137,10 +145,18 @@ def main():
             except Exception as exc:
                 result = dict(status="infrastructure_failure", reason=str(exc)[:250])
         row = finalize(s, result, commit, ARCH, now)
+        validate(row, now)
+        if args.incremental and not args.vm and row["status"] == "measured":
+            args.incremental.mkdir(parents=True, exist_ok=True)
+            (args.incremental / (s["id"] + ".json")).write_text(json.dumps(row, sort_keys=True))
         rows.append(row)
         (args.output / (s["id"] + ".json")).write_text(json.dumps(row, sort_keys=True, indent=2))
     summary(rows, args.output)
-    return int(any(r["status"] not in ("measured", "control", "blocked_security_lifecycle") for r in rows))
+    return int(
+        any(
+            r["status"] not in ("measured", "control", "blocked_security_lifecycle", "deferred") for r in rows
+        )
+    )
 
 
 if __name__ == "__main__":

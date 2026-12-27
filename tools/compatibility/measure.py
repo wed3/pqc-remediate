@@ -121,7 +121,7 @@ def tls(groups):
     return find(r"(?:Negotiated TLS1.3 group|Server Temp Key|Peer Temp Key): ([^,\s]+)", r.stderr)
 
 
-def probe(configure=False, strict=False):
+def probe(configure=False, strict=False, legacy=False):
     algorithms = output("ssh", "-Q", "kex").splitlines()
     hybrids = [k for k in algorithms if k.startswith(("sntrup", "mlkem"))]
     groups = [
@@ -143,9 +143,13 @@ def probe(configure=False, strict=False):
         "-oPasswordAuthentication=no",
         "-oKbdInteractiveAuthentication=no",
     ]
+    if legacy:
+        args += ["-oKexAlgorithms=" + ",".join([x for x in hybrids if x.startswith("sntrup")] + [CLASSIC])]
     if configure and ML in hybrids:
         args += ["-oKexAlgorithms=" + ML + ("" if strict else "," + CLASSIC)]
     curves = ":".join(groups[:-1] if strict and len(groups) > 1 else groups) if configure else "auto"
+    if legacy:
+        curves = "X25519"
     Path("nginx.conf").write_text(
         "pid /lab/nginx.pid; events {} http { server { listen 127.0.0.1:8443 ssl; ssl_protocols TLSv1.3; ssl_certificate /lab/server.pem; ssl_certificate_key /lab/server.key; ssl_prefer_server_ciphers on; ssl_ecdh_curve "
         + curves
@@ -159,8 +163,12 @@ def probe(configure=False, strict=False):
     try:
         for command in (args + ["-D", "-e"], nginx + ["-g", "daemon off; master_process off;"]):
             processes.append(sp.Popen(command, stderr=sp.DEVNULL))
-        time.sleep(0.45)
-        if any(p.poll() != None for p in processes):
+        for _ in range(100):
+            if all(Path(f"/lab/{name}.pid").exists() for name in ("sshd", "nginx")):
+                break
+            time.sleep(0.1)
+        time.sleep(0.2)
+        if any(p.poll() is not None for p in processes):
             raise ValueError("loopback service failed")
         default = ssh(None)
         return dict(

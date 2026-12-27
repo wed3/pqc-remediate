@@ -45,6 +45,8 @@ jobs:
         env:
           RELEASE: ${{ inputs.release || 'all' }}
           ARCH: ${{ inputs.arch || 'all' }}
+          BASELINE: ${{ inputs.baseline }}
+          WANT_VM: ${{ inputs.vm }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
           import os,json
@@ -52,6 +54,10 @@ jobs:
           items=[dict(distro=v,release=c,arch=a) for v,d in config["vendors"].items()
                  for c in d["releases"] for a in config["architectures"]
                  if os.environ["RELEASE"] in ("all",c) and os.environ["ARCH"] in ("all",a)]
+          if os.environ['BASELINE']=='cloud':
+              if os.environ['WANT_VM']!='true' or os.environ['ARCH']=='arm64':
+                  raise SystemExit('Cloud baseline requires amd64 VM mode')
+              items=[x for x in items if x['arch']=='amd64']
           print("matrix="+json.dumps(items))
           PY
   laboratory:
@@ -90,8 +96,15 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils xorriso
           if test -c /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+        if: inputs.incremental || github.event.schedule == '15 5 * * 2'
+        with:
+          path: recent
+          key: lab-v1-${{ matrix.release }}-${{ matrix.arch }}-${{ hashFiles('tools/compatibility/**', 'compatibility/distributions.json') }}-${{ github.run_id }}
+          restore-keys: lab-v1-${{ matrix.release }}-${{ matrix.arch }}-${{ hashFiles('tools/compatibility/**', 'compatibility/distributions.json') }}-
       - name: Test in disposable guests
         env:
+          INCREMENTAL: ${{ inputs.incremental || github.event.schedule == '15 5 * * 2' }}
           VM: ${{ matrix.arch == 'amd64' && (inputs.vm || (github.event_name == 'push' && matrix.release == 'trixie')) }}
           BASELINE: ${{ inputs.baseline || 'services' }}
           SCENARIO: ${{ inputs.scenario }}
@@ -99,10 +112,12 @@ jobs:
           python3 -m venv checks
           checks/bin/pip install jsonschema==4.23.0
           args=(--baseline "$BASELINE" --scenario-id "$SCENARIO" --allow-empty)
+          if [[ $INCREMENTAL == true ]]; then args+=(--incremental recent); fi
           if [[ $BASELINE != cloud ]]; then
             checks/bin/python -B tools/compatibility/execute.py "${args[@]}"
           fi
           if [[ $VM == true ]]; then
+            export PATH="/usr/bin:$PATH"
             checks/bin/python -B tools/compatibility/execute.py "${args[@]}" --vm --output observations/virtual
           fi
       - if: always()

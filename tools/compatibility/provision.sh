@@ -24,7 +24,9 @@ fi
 shopt -s nullglob
 for f in /etc/apt/sources.list.d/*; do mv "$f" /lab/; done
 source_line() {
-  echo "deb [signed-by=/usr/share/keyrings/$ID-archive-keyring.gpg] http://$1 $VERSION_CODENAME$2 main"
+  local freshness=""
+  if [[ -n $2 ]]; then freshness="valid-until-max=604800 "; fi
+  echo "deb [${freshness}signed-by=/usr/share/keyrings/$ID-archive-keyring.gpg] http://$1 $VERSION_CODENAME$2 main"
 }
 source_line "$base" '' >/etc/apt/sources.list
 update() { apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=2 update; }
@@ -36,6 +38,13 @@ for lib in libssl3t64 libssl3 openssl-provider-legacy; do
 done
 pins=()
 for p in "${packages[@]}"; do
+  if [[ $3 == previous ]]; then
+    # Keep only the family under test on its signed release revision.
+    if [[ ($5 == openssl && $p == openssh-*) || ($5 == openssh && $p != openssh-*) ]]; then
+      pins+=("$p")
+      continue
+    fi
+  fi
   v=$(apt-cache madison "$p" | awk '/\/main / {print $3; exit}')
   test -n "$v"
   pins+=("$p=$v")
@@ -50,4 +59,4 @@ if [[ $3 == cloud ]]; then
   done
 fi
 apt-get -o Dpkg::Options::=--force-confold -y --allow-downgrades --no-remove --no-install-recommends install python3-apt nginx "${pins[@]}"
-if [[ $3 == updated ]]; then apt-get -y --no-remove upgrade; fi
+if [[ $3 == updated ]]; then apt-get -y --with-new-pkgs --no-remove upgrade; fi
