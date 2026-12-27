@@ -1,5 +1,8 @@
 name: Evidence reproduction
 on:
+  push:
+    branches: [feature/evidence-review]
+    paths: ['tools/review/reproduce.py', '.github/workflows/evidence-reproduction.yml']
   workflow_dispatch:
     inputs:
       source_run:
@@ -24,7 +27,12 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Prepare dry-run interpreter
+        run: |
+          python3 -m venv /tmp/reproduction-python
+          /tmp/reproduction-python/bin/pip install jsonschema==4.23.0
       - name: Prepare disposable runner
+        if: inputs.execute
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends python3-jsonschema debian-archive-keyring ubuntu-keyring qemu-system-x86 qemu-utils xorriso
@@ -36,9 +44,13 @@ jobs:
           EXECUTE: ${{ inputs.execute }}
           PQC_VM_STATE: ${{ runner.temp }}/pqc-reproduction
         run: |
+          source="$SOURCE_RUN"
+          if [[ -z $source ]]; then
+            source=$(gh api 'repos/wed3/pqc-remediate/actions/workflows/compatibility-testing.yml/runs?status=success&per_page=1' --jq '.workflow_runs[0].id')
+          fi
           args=()
           if [[ $EXECUTE == true ]]; then args+=(--execute); fi
-          /usr/bin/python3 -B tools/review/reproduce.py --source-run "$SOURCE_RUN" --output reproduction "${args[@]}"
+          /tmp/reproduction-python/bin/python -B tools/review/reproduce.py --source-run "$source" --output reproduction "${args[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

@@ -204,3 +204,59 @@ class Provenance(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class Budgets(unittest.TestCase):
+    def test_zip_directory_count_preflight(self):
+        import struct
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "bomb.zip"
+            path.write_bytes(struct.pack("<4s4H2IH", b"PK\x05\x06", 0, 0, 65535, 65535, 0, 0, 0))
+            with self.assertRaises(ValueError):
+                collect(path)
+
+    def test_malformed_and_oversized_json(self):
+        from inputs import MAX_FILE
+        for raw in (b'{', b' '*(MAX_FILE+1), b'"\xff"'):
+            with self.assertRaises(ValueError):
+                decode(raw)
+
+    def test_archive_member_count(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "many.zip"
+            with zipfile.ZipFile(path, "w") as z:
+                for i in range(513):
+                    z.writestr(str(i)+".md", "")
+            with self.assertRaises(ValueError):
+                collect(path)
+
+    def test_nested_archive_and_fifo(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "nested.zip"
+            with zipfile.ZipFile(path, "w") as z:
+                z.writestr("nested.zip", b"zip")
+            with self.assertRaises(ValueError):
+                collect(path)
+            fifo = Path(tmp) / "fifo.json"
+            os.mkfifo(fifo)
+            with self.assertRaises(ValueError):
+                collect(fifo)
+
+class Historical(unittest.TestCase):
+    def test_retained_measurement_digest_is_explicit_and_not_authority(self):
+        from review import HISTORICAL_CODE
+        self.assertEqual(len(HISTORICAL_CODE), 1)
+        self.assertIn("954c5603a70b29291733debd2065e76aefc38eb3", HISTORICAL_CODE)
+
+    def test_conflicting_separate_runs(self):
+        fixture = test_lab.Records()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        a = fixture.r
+        b = copy.deepcopy(a)
+        b["workflow"] = "12345"
+        b["A"]["ssh"] = b["D"]["ssh"] = sample(S, X)
+        b["B"]["ssh"] = b["C"]["ssh"] = sample(S, X)
+        b["outcomes"] = outcomes(b)
+        report = review([dict(name="a", record=a, archive=None), dict(name="b", record=b, archive=None)], NOW)
+        self.assertEqual(report["counts"]["conflicting"], 2)

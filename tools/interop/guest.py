@@ -7,6 +7,7 @@ import re
 import subprocess as sp
 import sys
 import time
+from runtime import inventory
 
 if not Path("/.dockerenv").is_file() or Path.cwd() != Path("/lab"):
     sys.exit("disposable container required")
@@ -25,6 +26,11 @@ def output(*args):
     return r.stdout.strip()
 
 
+def launch(*args):
+    # Daemons can keep inherited pipes open after the launcher exits.
+    return sp.run(args, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=30)
+
+
 def configure():
     Path("/run/sshd").mkdir(exist_ok=True)
     command("ssh-keygen", "-A", check=True)
@@ -37,7 +43,7 @@ def configure():
         "ssl_protocols TLSv1.3; ssl_certificate /lab/server.pem; ssl_certificate_key /lab/server.key; "
         "ssl_ecdh_curve auto; return 200 'ready'; } }")
     command("nginx", "-t", "-c", "/lab/nginx.conf", check=True)
-    command("nginx", "-c", "/lab/nginx.conf", check=True)
+    assert launch("nginx", "-c", "/lab/nginx.conf").returncode == 0
     base = ["/usr/sbin/sshd", "-oListenAddress=0.0.0.0", "-oAuthorizedKeysFile=/lab/user.pub",
             "-oPermitRootLogin=prohibit-password", "-oPasswordAuthentication=no",
             "-oKbdInteractiveAuthentication=no", "-oStrictModes=no"]
@@ -51,6 +57,8 @@ def configure():
             "-oKexAlgorithms="+CLASSIC, check=True)
     command(*base, "-p", "2225", "-oPidFile=/lab/restricted.pid",
             "-oKexAlgorithms="+CLASSIC, check=True)
+    extra = extra_servers()
+    Path("server-capabilities.json").write_text(json.dumps(extra))
     time.sleep(.2)
     maps = {}
     for file in ("nginx.pid", "sshd.pid"):
@@ -61,7 +69,7 @@ def configure():
     return dict(ssh=command("ssh", "-V").stderr.strip(), openssl=output("openssl", "version"),
                 packages=output("dpkg-query", "-W", "-f=${binary:Package} ${Version}\\n",
                                 "openssh-client", "openssh-server", "openssl", "nginx"),
-                runtime_maps=maps, strict_available=bool(hybrid))
+                runtime_maps=maps, service_runtime=inventory(), extra_services=extra, strict_available=bool(hybrid))
 
 
 def ssh(port, algorithm=None):
@@ -69,7 +77,7 @@ def ssh(port, algorithm=None):
     if algorithm and algorithm not in available:
         return dict(status="client_unsupported", kex=None)
     args = ["ssh", "-vv", "-F", "/dev/null", "-i", "/lab/user", "-p", str(port),
-            "-oIdentitiesOnly=yes", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
+            "-oIdentitiesOnly=yes", "-oHostKeyAlgorithms=ssh-ed25519", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
             "-oUserKnownHostsFile=/lab/known", "-oConnectTimeout=5"]
     if algorithm:
         args.append("-oKexAlgorithms="+algorithm)
@@ -82,22 +90,54 @@ def ssh(port, algorithm=None):
     return dict(status="authenticated", kex=found[1], host_signature=signature[1], user_key="Ed25519")
 
 
-def tls():
-    r = command("openssl", "s_client", "-brief", "-tls1_3", "-connect", "server:8443",
+def tls(port=8443):
+    r = command("openssl", "s_client", "-brief", "-tls1_3", "-connect", "server:"+str(port),
                 "-servername", "server", "-CAfile", "/lab/server.pem", "-verify_return_error", input="")
     group = re.search(r"(?:Negotiated TLS1.3 group|Server Temp Key|Peer Temp Key): ([^,\s]+)", r.stderr)
     openssl = dict(status="connected" if not r.returncode and "TLSv1.3" in r.stderr else "failed",
                    group=group[1] if group else None)
-    g = command("gnutls-cli", "--x509cafile", "/lab/server.pem", "--port", "8443",
+    g = command("gnutls-cli", "--x509cafile", "/lab/server.pem", "--port", str(port),
                 "--priority", "NORMAL:-VERS-ALL:+VERS-TLS1.3", "server", input="")
     description = re.search(r"(?m)^- Description: (.*)", g.stdout)
     gnutls = dict(status="connected" if not g.returncode and description else "failed",
                   description=description[1] if description else None)
     curl = command("curl", "--silent", "--show-error", "--fail", "--noproxy", "*", "--tlsv1.3",
-                   "--tls-max", "1.3", "--cacert", "/lab/server.pem", "https://server:8443")
+                   "--tls-max", "1.3", "--cacert", "/lab/server.pem", "https://server:"+str(port))
     return dict(openssl=openssl, gnutls=gnutls,
-                curl=dict(status="connected" if curl.returncode == 0 and curl.stdout == "ready" else "failed",
+                curl=dict(status="connected" if curl.returncode == 0 and bool(curl.stdout) else "failed",
                           implementation=output("curl", "--version").splitlines()[0], group="unmeasured"))
+
+
+def extra_servers():
+    """Only generated isolated profiles; product support for these remains read-only."""
+    statuses = {}
+    # Each optional endpoint is separately reported; absence never implies support.
+    command("a2enmod", "ssl", check=True)
+    Path("apache.conf").write_text("ServerRoot /etc/apache2\nPidFile /lab/apache.pid\n"
+        "IncludeOptional mods-enabled/*.load\nIncludeOptional mods-enabled/*.conf\n"
+        "Listen 8444\nUser www-data\nGroup www-data\nServerName server\nErrorLog /lab/apache.log\n"
+        "<VirtualHost *:8444>\nSSLEngine on\nSSLProtocol -all +TLSv1.3\n"
+        "SSLCertificateFile /lab/server.pem\nSSLCertificateKeyFile /lab/server.key\n"
+        "DocumentRoot /var/www/html\n</VirtualHost>\n")
+    Path("haproxy.pem").write_text(Path("server.pem").read_text()+Path("server.key").read_text())
+    Path("haproxy.pem").chmod(0o600)
+    Path("haproxy.cfg").write_text("global\n  maxconn 64\ndefaults\n  mode http\n"
+        "  timeout connect 5s\n  timeout client 5s\n  timeout server 5s\nfrontend tls\n"
+        "  bind :8445 ssl crt /lab/haproxy.pem ssl-min-ver TLSv1.3 ssl-max-ver TLSv1.3\n"
+        "  http-request return status 200 content-type text/plain string ready\n")
+    Path("Caddyfile").write_text("{\n admin off\n auto_https off\n}\nhttps://server:8446 {\n"
+        " tls /lab/server.pem /lab/server.key {\n protocols tls1.3\n }\n respond ready\n}\n")
+    commands = {
+        "apache": (8444, ["apache2ctl", "-f", "/lab/apache.conf", "-k", "start"]),
+        "haproxy": (8445, ["haproxy", "-D", "-f", "/lab/haproxy.cfg", "-p", "/lab/haproxy.pid"]),
+        "caddy": (8446, ["caddy", "start", "--config", "/lab/Caddyfile", "--adapter", "caddyfile"])}
+    for name, (port, args) in commands.items():
+        try:
+            r = launch(*args)
+            statuses[name] = dict(port=port, status="running" if not r.returncode else "failed")
+        except (OSError, sp.TimeoutExpired):
+            statuses[name] = dict(port=port, status="unavailable")
+    return statuses
 
 
 def client():
@@ -109,7 +149,9 @@ def client():
     assert matrix["restricted"]["default"]["kex"] == CLASSIC
     assert matrix["strict"]["classical"]["status"] in ("rejected", "failed")
     assert all(p["status"] != "failed" for k, probes in matrix.items() if k != "strict" for p in probes.values())
-    result = dict(ssh=matrix, tls=tls(), client=command("ssh", "-V").stderr.strip(),
+    extra = json.loads(Path("server-capabilities.json").read_text())
+    result = dict(ssh=matrix, tls=tls(), extra_tls={name: tls(info["port"]) if info["status"] == "running"
+                  else dict(status="untested_server_unavailable") for name, info in extra.items()}, client=command("ssh", "-V").stderr.strip(),
                   production_authorized=False)
     assert all(probe["status"] == "connected" for probe in result["tls"].values())
     return result

@@ -145,6 +145,17 @@ def review(items, now, verify=False, verifier=provenance.check):
             for row in group:
                 row["category"] = "conflicting"
                 row["findings"].append("conflicting records for one run/scenario/environment")
+    # Reports from separate runs can still disagree about the same experiment.
+    # Retain both and block review instead of choosing the newest claim.
+    comparable = defaultdict(list)
+    for row in rows.values():
+        if "scenario" in row and row["outcomes"]:
+            comparable[(row["scenario"], row["environment"])].append(row)
+    for group in comparable.values():
+        if len({digest(r["outcomes"]) for r in group}) > 1:
+            for row in group:
+                row["category"] = "conflicting"
+                row["findings"].append("contradictory outcomes across reports of the same experiment")
     # No newer timestamp silently supersedes a contradictory measurement. An
     # explicit trusted review is required to retire a record.
     promising = [r for r in rows.values() if r["category"] in ("package_gains", "hybrid_transitions")]

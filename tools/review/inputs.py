@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import stat
+import struct
 import zipfile
 
 MAX_FILE = 2 * 1024**2
@@ -68,6 +69,7 @@ def collect(root):
     if any(p.is_symlink() for p in (root, *root.parents)):
         raise ValueError("symlink input")
     records, count, total = [], 0, 0
+    compressed_total = 0
 
     def consume(name, data, archive):
         nonlocal count, total
@@ -85,9 +87,22 @@ def collect(root):
             raise ValueError("unsupported archive member")
 
     def archive(path):
+        nonlocal compressed_total
         import io
 
-        data = read_file(path, MAX_TOTAL)
+        data = read_file(path, MAX_TOTAL - compressed_total)
+        compressed_total += len(data)
+        # Inspect the fixed EOCD before ZipFile allocates one object per central
+        # directory entry. ZIP64/multidisk archives exceed this protocol's limits.
+        offset = data.rfind(b"PK\x05\x06", max(0, len(data)-65557))
+        if offset < 0 or len(data)-offset < 22:
+            raise ValueError("missing ZIP directory")
+        _, disk, directory_disk, disk_count, entries, size, start, comment = struct.unpack_from(
+            "<4s4H2IH", data, offset)
+        if (disk or directory_disk or disk_count != entries or entries > MAX_FILES
+                or entries == 65535 or size > 512*1024 or start + size != offset
+                or offset + 22 + comment != len(data)):
+            raise ValueError("unsupported or oversized ZIP directory")
         digest = hashlib.sha256(data).hexdigest()
         source = dict(name=path.name, sha256=digest)
         with zipfile.ZipFile(io.BytesIO(data)) as z:
