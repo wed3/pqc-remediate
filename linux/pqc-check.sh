@@ -20,7 +20,7 @@
 # Usage: pqc-check.sh [--apply | --rollback [RUN_ID]] [--policy hybrid|strict|cnsa]
 #                     [--probe HOST:PORT[=SNI][,...]] [--probe-ssh HOST[:PORT][,...]]
 #                     [--no-local] [--skip-ports P1,P2] [--quiet] [--no-color]
-#                     [--json FILE] [--exit-zero]
+#                     [--upgrade [--dry-run | --apply]] [--json FILE] [--exit-zero]
 #
 # Exit code: 0 = all OK, 1 = warnings, 2 = failures, 3 = usage/runtime error.
 # --json FILE writes the results as JSON (see README); --exit-zero returns 0
@@ -30,6 +30,7 @@ set -uo pipefail
 
 VERSION="1.1.0"
 ACTION="audit"
+UPGRADE=0; DRY_RUN=0
 POLICY="hybrid"
 ROLLBACK_ID=""
 PROBE_TLS=""
@@ -77,13 +78,31 @@ die()  { printf 'error: %s\n' "$*" >&2; exit 3; }
 
 # JSON: one record per line (status, section, message), separated by \037
 rec() { [ -n "$JREC" ] || return 0; printf '%s\037%s\037%s\n' "$1" "$CUR_SECTION" "$(printf '%s' "$2" | tr '\n\t' '  ')" >>"$JREC"; }
+negotiation() {
+  local algorithm=${2:-unknown} family=unknown
+  case $algorithm in
+    mlkem768x25519-sha256|X25519MLKEM768|SecP384r1MLKEM1024) family=hybrid_mlkem ;;
+    sntrup761x25519-sha512|sntrup761x25519-sha512@openssh.com) family=hybrid_sntrup ;;
+    curve25519-*|ecdh-sha2-*|diffie-hellman-*|X25519|X448|P-256|P-384|P-521) family=classical_only ;;
+    *) algorithm=unknown ;;
+  esac
+  rec "KEX:$1:$algorithm:$family:$3" "$4"
+  info "$4: negotiated $algorithm ($family), enforcement $3"
+}
 write_json() {
   [ -n "$JSON_FILE" ] || return 0
+  local destination
+  destination=$(mktemp -- "$JSON_FILE.tmp.XXXXXXXX") || die "cannot create JSON report"
   _h=$(hostname -f 2>/dev/null || hostname)
   awk -v FS="$(printf '\037')" -v host="$_h" -v date="$(date -u +%Y-%m-%dT%H:%M:%SZ)" -v os="linux" \
       -v ver="$VERSION" -v pol="$POLICY" -v mode="$ACTION" -v rc="$1" \
       -v nok="$N_OK" -v nw="$N_WARN" -v nf="$N_FAIL" -v nx="$N_FIX" '
     function esc(v) { gsub(/\\/, "\\\\", v); gsub(/"/, "\\\"", v); gsub(/[[:cntrl:]]/, " ", v); return "\"" v "\"" }
+    $1 ~ /^KEX:/ {
+      split($1, a, ":")
+      live[++m] = "{\"protocol\":" esc(a[2]) ",\"algorithm\":" esc(a[3]) ",\"family\":" esc(a[4]) ",\"enforcement\":" esc(a[5]) ",\"endpoint\":" esc($3) "}"
+      next
+    }
     $1 == "HINT" { if (n) h[n] = (h[n] == "" ? $3 : h[n] "; " $3); next }
     { n++; st[n] = $1; se[n] = $2; ms[n] = $3 }
     END {
@@ -95,8 +114,13 @@ write_json() {
         if (h[i] != "") printf ", \"hint\": %s", esc(h[i])
         printf "}"
       }
-      printf "%s]\n}\n", (n ? "\n  " : "")
-    }' "$JREC" >"$JSON_FILE.tmp.$$" && mv "$JSON_FILE.tmp.$$" "$JSON_FILE" || { rm -f "$JSON_FILE.tmp.$$"; printf 'error: cannot write %s\n' "$JSON_FILE" >&2; }
+      printf "%s],\n  \"negotiations\": [", (n ? "\n  " : "")
+      for (i = 1; i <= m; i++) printf "%s%s", (i>1 ? "," : ""), live[i]
+      print "]}"
+    }' "$JREC" >"$destination" && mv -fT -- "$destination" "$JSON_FILE" || {
+      rm -f -- "$destination"
+      die "cannot write $JSON_FILE"
+    }
 }
 
 usage() { sed -n '2,/^$/s/^# \{0,1\}//p' "$0"; exit 0; }
@@ -217,6 +241,8 @@ probe_tls_main() {
     # maybe the server refuses some group in our list: try classical only
     r3=$(tls_handshake "$host" "$port" "X25519:prime256v1:secp384r1" "$sni")
     [[ -z $r3 ]] && return 1                                                          # not TLS
+    if [[ ${r3#* } == "?" ]]; then negotiation tls unknown unknown "$label"; pwarn "$label: TLS group unknown"; return 0; fi
+    negotiation tls "${r3#* }" classical_accepted "$label"
     if [[ $r3 == TLSv1.3* ]]; then pfail "$label: TLS 1.3, classical key exchange only (${r3#* })"
     else pfail "$label: ${r3%% *} only, no TLS 1.3, classical key exchange (${r3#* })"; fi
     return 0
@@ -226,16 +252,28 @@ probe_tls_main() {
     if [[ ${r2#* } =~ $PQ_TLS_RE ]]; then
       if [[ $POLICY == strict ]]; then
         r3=$(tls_handshake "$host" "$port" "X25519:prime256v1:secp384r1" "$sni")
-        if [[ -n $r3 ]]; then pwarn "$label: hybrid PQ enforced, classical clients still accepted (${r3#* })"; return 0; fi
+        if [[ -n $r3 ]]; then negotiation tls "${r1#* }" classical_accepted "$label"; pwarn "$label: hybrid PQ preferred, classical clients still accepted (${r3#* })"; return 0; fi
       fi
-      ok "$label: ${r1%% *}, hybrid PQ enforced (${r1#* })"
+      negotiation tls "${r1#* }" hybrid_preferred "$label"
+      ok "$label: ${r1%% *}, hybrid PQ preferred (${r1#* })"
     else
+      if [[ -z $r2 ]]; then
+        negotiation tls "${r1#* }" unknown "$label"
+        pwarn "$label: hybrid negotiated, preference unknown"
+        return 0
+      fi
+      negotiation tls "${r1#* }" classical_accepted "$label"
       pwarn "$label: hybrid PQ accepted but not enforced: a client preferring X25519 gets ${r2#* }"
       hint "server group list should put the hybrid in its own tier, e.g. $NGINX_HYBRID"
     fi
+  elif [[ ${r1#* } == "?" ]]; then
+    negotiation tls unknown unknown "$label"
+    pwarn "$label: TLS group unknown"
   elif [[ $r1 == TLSv1.3* ]]; then
+    negotiation tls "${r1#* }" classical_accepted "$label"
     pfail "$label: TLS 1.3, classical key exchange only (${r1#* })"
   else
+    negotiation tls "${r1#* }" classical_accepted "$label"
     pfail "$label: ${r1%% *} only, no TLS 1.3, classical key exchange (${r1#* })"
   fi
   return 0
@@ -302,20 +340,35 @@ probe_ssh() {
               -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout="$TIMEOUT"
               -o LogLevel=DEBUG2 -p "$port")
   out=$(timeout $((TIMEOUT+2)) ssh "${base[@]}" "pqc-probe@$host" true 2>&1)
+  # OpenSSH debug output uses CRLF even when redirected to a pipe.
+  out=${out//$'\r'/}
   srv=$(sed -n '/peer server KEXINIT proposal/{n;s/^debug2: KEX algorithms: //p;}' <<<"$out" | head -n1)
   kex=$(sed -n 's/^debug1: kex: algorithm: //p' <<<"$out" | head -n1)
-  if [[ -z $srv ]]; then info "$label: no SSH answer"; return; fi
+  # An algorithm selection before NEWKEYS can still be followed by failure.
+  [[ $out == *"debug1: SSH2_MSG_NEWKEYS received"* ]] || kex=""
+  if [[ -z $srv ]]; then negotiation ssh unknown unknown "$label"; info "$label: no SSH answer"; return; fi
   if [[ ,$srv, == *,mlkem768x25519-sha256,* ]]; then
     if [[ $POLICY == strict ]]; then
-      classic=$(timeout $((TIMEOUT+2)) ssh "${base[@]}" -o KexAlgorithms=curve25519-sha256,ecdh-sha2-nistp256,diffie-hellman-group14-sha256 "pqc-probe@$host" true 2>&1 | sed -n 's/^debug1: kex: algorithm: //p' | grep -v 'no match' | head -n1)
-      if [[ -n $classic ]]; then warn "$label: ML-KEM offered, classical key exchange still accepted ($classic)"; return; fi
-      ok "$label: PQ key exchange only (negotiated ${kex:-?})"
+      classic=$(timeout $((TIMEOUT+2)) ssh "${base[@]}" -o KexAlgorithms=curve25519-sha256,ecdh-sha2-nistp256,diffie-hellman-group14-sha256 "pqc-probe@$host" true 2>&1)
+      if [[ $classic == *"no matching key exchange method"* ]]; then
+        negotiation ssh "$kex" classical_rejected "$label"
+      elif [[ $classic == *"debug1: SSH2_MSG_NEWKEYS received"* ]]; then
+        negotiation ssh "$kex" classical_accepted "$label"
+        warn "$label: ML-KEM offered, classical key exchange still accepted"; return
+      else
+        negotiation ssh "$kex" unknown "$label"
+        warn "$label: classical rejection unverified"; return
+      fi
     else
-      ok "$label: ML-KEM hybrid offered (negotiated with this client: ${kex:-?})"
+      negotiation ssh "$kex" unknown "$label"
     fi
+    if [[ $kex == mlkem768x25519-sha256 ]]; then ok "$label: ML-KEM hybrid negotiated"
+    else warn "$label: ML-KEM offered, negotiation unverified or different"; fi
   elif [[ ,$srv, == *,sntrup761x25519-sha512* ]]; then
+    negotiation ssh "$kex" unknown "$label"
     warn "$label: only sntrup761x25519 (NTRU Prime hybrid, not FIPS 203 ML-KEM); server OpenSSH < 9.9"
   else
+    negotiation ssh "$kex" unknown "$label"
     fail "$label: no PQ key exchange offered (server: ${srv%%,ext-info*})"
   fi
 }
@@ -726,12 +779,645 @@ do_rollback() {
   exit 0
 }
 
+# Keep single-file deployment. Only --upgrade needs distro Python and python3-apt.
+dependency_planner() {
+  /usr/bin/python3 -I -B - "$0" "$ACTION" "$POLICY" "$JSON_FILE" "$QUIET" "$EXIT_ZERO" "$VERSION" <<'PYAPT'
+import datetime
+import email.utils
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+script, action, policy, output, quiet, zero, version = sys.argv[1:]
+os.environ.update(LC_ALL="C", PATH="/usr/sbin:/usr/bin:/sbin:/bin")
+checks = []
+report = dict(tool="pqc-check", version=version, os="linux", host=platform.node(),
+              date=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              policy=policy, mode="upgrade" if action == "audit" else "apply",
+              checks=checks, backend="apt", package_status="not_attempted", migration_status="not_assessed")
+SSH = "mlkem768x25519-sha256"
+TLS = "SecP384r1MLKEM1024" if policy == "cnsa" else "X25519MLKEM768"
+BASE = ("openssh-client", "openssh-server", "openssl")
+LIB = re.compile(r"libssl[0-9][0-9.]*([a-z]+[0-9]*)?")
+SERVICES = {"sshd", "nginx", "apache2", "haproxy", "dovecot", "postgres",
+            "exim4", "master", "openvpn", "charon", "mysqld", "mariadbd"}
+
+
+def log(status, message):
+    checks.append(dict(status=status, section="APT dependencies", message=message))
+    if quiet == "0" or status in ("WARN", "FAIL"):
+        print(f"[{status}] {message}", flush=True)
+
+
+def run(*args):
+    p = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       timeout=15, stdin=subprocess.DEVNULL)
+    return p.stdout.strip() if not p.returncode else None
+
+
+def runtime():
+    """Observe loaded objects, including stale mappings after a package change."""
+    mappings = set()
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            name = (proc / "comm").read_text().strip()
+            if name not in SERVICES:
+                continue
+            mappings.add((name, "running"))
+            for line in (proc / "maps").read_text().splitlines():
+                if re.search(r"/lib(ssl|crypto)\.so", line):
+                    mappings.add((name, line.split(None, 5)[5]))
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        except PermissionError:
+            mappings.add((name, "inaccessible"))
+    return sorted(mappings)
+
+
+def family(algorithms):
+    tokens = set(re.split(r"[:,\s]+", algorithms or ""))
+    if tokens.intersection({SSH, TLS, "X25519MLKEM768", "SecP384r1MLKEM1024"}):
+        return "hybrid_mlkem"
+    if tokens.intersection({"sntrup761x25519-sha512", "sntrup761x25519-sha512@openssh.com"}):
+        return "hybrid_sntrup"
+    if any(t.startswith(("curve25519-", "ecdh-sha2-", "diffie-hellman-")) or t in
+           {"X25519", "X448", "P-256", "P-384", "P-521"} for t in tokens):
+        return "classical_only"
+    return "unknown"
+
+
+def kex_list(text):
+    return next((line.partition(" ")[2] for line in (text or "").splitlines()
+                 if line.startswith("kexalgorithms ")), None)
+
+
+def capabilities():
+    client = run("ssh", "-Q", "kex") if Path("/usr/bin/ssh").exists() else None
+    groups = run("openssl", "list", "-tls1_3", "-tls-groups") if Path("/usr/bin/openssl").exists() else None
+    tls_support = TLS in re.split(r"[:\s]+", groups) if groups else None
+    if tls_support is None and Path("/usr/bin/openssl").exists():
+        # Older releases have no group listing. Parse only explicit rejection
+        # during option processing, never a connection error or version number.
+        probe = subprocess.run(["openssl", "s_client", "-groups", TLS, "-connect", "127.0.0.1:0"],
+                               capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=5)
+        if probe.returncode and f"group '{TLS}' cannot be set" in probe.stderr:
+            tls_support = False
+    server = effective = None
+    if Path("/usr/sbin/sshd").exists() and os.geteuid() == 0:
+        server = run("sshd", "-T", "-f", "/dev/null")
+        effective = run("sshd", "-T")
+        if effective is None:
+            raise RuntimeError("sshd configuration or host keys unavailable")
+        if SSH in (kex_list(server) or "").split(",") and SSH not in (kex_list(effective) or "").split(","):
+            log("WARN" if action == "audit" else "INFO", "sshd supports ML-KEM but configuration excludes it")
+    offered = kex_list(server) if kex_list(effective) else None
+    report["readiness"] = {
+        "ssh_client": {"availability": family(client)},
+        "ssh_server": {"availability": family(offered), "configuration": family(kex_list(effective))},
+        "tls": {"availability": family(groups), "configuration": "unknown"},
+        "negotiations": [],
+    }
+    return {"openssh-client": SSH in client.split() if client else None,
+            "openssh-server": SSH in offered.split(",") if offered else None,
+            "openssl": tls_support}
+
+
+def release():
+    fields = dict(line.split("=", 1) for line in Path("/etc/os-release").read_text().splitlines()
+                  if "=" in line)
+    return fields["ID"].strip('"'), fields["VERSION_CODENAME"].strip('"')
+
+
+def authenticate(file, distro, codename):
+    # Require an official signed InRelease and bind the exact local Packages
+    # index to it, even when local APT configuration forces trusted=yes.
+    sites = {"debian": {"deb.debian.org", "security.debian.org"},
+             "ubuntu": {"archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com"}}
+    # Exact regional aliases only. Never infer trust from a hostname suffix.
+    sites["ubuntu"].update({"us.archive.ubuntu.com", "gb.archive.ubuntu.com",
+                            "de.archive.ubuntu.com", "fr.archive.ubuntu.com"})
+    index = Path(file.filename)
+    prefix, tail = index.name.split("_dists_", 1)
+    suite, relative = tail.split("_", 1)
+    expected_origin = ("Debian Backports" if distro == "debian" and suite == codename + "-backports"
+                       else distro.capitalize())
+    if (file.site not in sites[distro] or not prefix.startswith(file.site + "_")
+            or file.origin != expected_origin or file.component != "main"
+            or suite not in {codename + suffix for suffix in ("", "-updates", "-security", "-backports")}):
+        raise ValueError("unsupported origin or release")
+    signed = index.with_name(prefix + "_dists_" + suite + "_InRelease")
+    key = f"/usr/share/keyrings/{distro}-archive-keyring.gpg"
+    if run("gpgv", "--keyring", key, str(signed)) is None:
+        raise ValueError("unverified InRelease")
+    data = signed.read_text()
+    signed_code = re.search(r"^Codename: (.+)$", data, re.M)
+    expected = suite if distro == "debian" else codename
+    if not re.search(r"^Origin: " + re.escape(file.origin) + "$", data, re.M):
+        raise ValueError("signed origin mismatch")
+    if not signed_code or signed_code[1] != expected or (
+            distro == "ubuntu" and f"Suite: {suite}\n" not in data):
+        raise ValueError("signed release mismatch")
+    expiry = re.search(r"^Valid-Until: (.+)$", data, re.M)
+    if (not 0 <= time.time() - signed.stat().st_ctime <= 7 * 86400 or
+            (expiry and email.utils.parsedate_to_datetime(expiry[1]).timestamp() <= time.time())):
+        raise ValueError("stale index")
+    if suite.endswith(("-security", "-updates", "-backports")):
+        date = re.search(r"^Date: (.+)$", data, re.M)
+        if not date or not 0 <= time.time() - email.utils.parsedate_to_datetime(date[1]).timestamp() <= 7 * 86400:
+            raise ValueError("stale signed release")
+    path = relative.split(".")[0].replace("_", "/")
+    digest = hashlib.sha256()
+    with subprocess.Popen(["/usr/lib/apt/apt-helper", "cat-file", str(index)],
+                          stdout=subprocess.PIPE) as reader:
+        for chunk in iter(lambda: reader.stdout.read(1048576), b""):
+            digest.update(chunk)
+    if reader.returncode or not re.search(r"^\s*" + digest.hexdigest() + r"\s+\d+\s+" +
+                                          re.escape(path) + "$", data, re.M):
+        raise ValueError("index checksum mismatch")
+
+
+def validate(candidate):
+    distro, code = release()
+    if not candidate.downloadable or not candidate.record.get("SHA256"):
+        raise ValueError("missing authenticated package hash")
+    if not candidate.origins or not all(o.trusted for o in candidate.origins):
+        raise ValueError("untrusted candidate")
+    if not candidate._cand.file_list:
+        raise ValueError("missing package index")
+    for file, _ in candidate._cand.file_list:
+        authenticate(file, distro, code)
+
+
+# Reviewed records only. Keep this JSON literal on one line for the validator.
+BUNDLED_JSON = r'[{"distro":"debian","codename":"bookworm","package":"openssh-client:amd64","version":"1:10.0p1-7~bpo12+1","sha256":"8de7af71a08bd3ffec0f00621d7389fb53194245689ece0e0d1e92fe30e5caa5","algorithm":"mlkem768x25519-sha256","supported":true,"scope":"ssh_only","runtime":{"libssl3:amd64":"3.0.22-1~deb12u2","openssl:amd64":"3.0.22-1~deb12u2"},"transaction":{"openssh-client:amd64":{"version":"1:10.0p1-7~bpo12+1","sha256":"8de7af71a08bd3ffec0f00621d7389fb53194245689ece0e0d1e92fe30e5caa5"},"openssh-server:amd64":{"version":"1:10.0p1-7~bpo12+1","sha256":"b773deb955342131cbe0bc254421fcd5ff4c39ee2db8dfd4f98ac53fa07b75a4"},"openssh-sftp-server:amd64":{"version":"1:10.0p1-7~bpo12+1","sha256":"b2d13f03eefc4847c21a27732c8e2efdfe950e62d2f31b8541f442b4286a8c0f"}},"expires":1800944972,"observation":{"environment":"qemu-amd64","tested":1798355657,"commit":"5b844671a2c3bceb0237ec647cfb0ab1d7491b0e","run":"52072928970","ssh":"mlkem768x25519-sha256","tls":"X25519","before":{"openssh-client:amd64":"1:9.2p1-2+deb12u10","openssh-server:amd64":"1:9.2p1-2+deb12u10","openssh-sftp-server:amd64":"1:9.2p1-2+deb12u10"}}},{"distro":"debian","codename":"bookworm","package":"openssh-server:amd64","version":"1:10.0p1-7~bpo12+1","sha256":"b773deb955342131cbe0bc254421fcd5ff4c39ee2db8dfd4f98ac53fa07b75a4","algorithm":"mlkem768x25519-sha256","supported":true,"scope":"ssh_only","runtime":{"libssl3:amd64":"3.0.22-1~deb12u2","openssl:amd64":"3.0.22-1~deb12u2"},"transaction":{"openssh-client:amd64":{"version":"1:10.0p1-7~bpo12+1","sha256":"8de7af71a08bd3ffec0f00621d7389fb53194245689ece0e0d1e92fe30e5caa5"},"openssh-server:amd64":{"version":"1:10.0p1-7~bpo12+1","sha256":"b773deb955342131cbe0bc254421fcd5ff4c39ee2db8dfd4f98ac53fa07b75a4"},"openssh-sftp-server:amd64":{"version":"1:10.0p1-7~bpo12+1","sha256":"b2d13f03eefc4847c21a27732c8e2efdfe950e62d2f31b8541f442b4286a8c0f"}},"expires":1800944972,"observation":{"environment":"qemu-amd64","tested":1798355657,"commit":"5b844671a2c3bceb0237ec647cfb0ab1d7491b0e","run":"52072928970","ssh":"mlkem768x25519-sha256","tls":"X25519","before":{"openssh-client:amd64":"1:9.2p1-2+deb12u10","openssh-server:amd64":"1:9.2p1-2+deb12u10","openssh-sftp-server:amd64":"1:9.2p1-2+deb12u10"}}}]'
+
+
+def unique_fields(pairs):
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError("duplicate evidence field")
+    return dict(pairs)
+
+
+def lab_results():
+    """Local administrator attestations, never a replacement for APT authentication."""
+    path = Path("/etc/pqc-check-candidates.json")
+    try:
+        meta = path.lstat()
+    except FileNotFoundError:
+        return []
+    if not stat.S_ISREG(meta.st_mode) or meta.st_uid != 0 or meta.st_mode & 0o022:
+        raise ValueError("unsafe candidate evidence ownership or permissions")
+    records = json.loads(path.read_text(), object_pairs_hook=unique_fields)
+    if not isinstance(records, list) or not all(isinstance(r, dict) for r in records):
+        raise ValueError("expected a list of candidate probe results")
+    return records
+
+
+def assess(pkg, records, cli_version=None, combination=None):
+    distro, code = release()
+    digest = pkg.candidate.record.get("SHA256", "")
+    if not re.fullmatch("[0-9a-f]{64}", digest):
+        return "unverified"
+    key = dict(distro=distro, codename=code, package=pkg.fullname,
+               version=pkg.candidate.version, sha256=digest,
+               algorithm=SSH if pkg.name.startswith("openssh-") else TLS)
+    if cli_version is not None:
+        key["openssl_version"] = cli_version
+    matches = []
+    for record in records:
+        if not all(record.get(k) == v for k, v in key.items()):
+            continue
+        if "transaction" in record:
+            expiry = record.get("expires")
+            if (type(expiry) is not int or expiry <= time.time()
+                    or not isinstance(record.get("runtime"), dict)):
+                return "unverified"
+            if combination and (record["transaction"], record["runtime"]) != combination:
+                continue
+        elif any(k in record for k in ("runtime", "expires")):
+            return "unverified"
+        elif combination:
+            # A legacy administrator assertion is scoped to one direct request.
+            transaction, _ = combination
+            others = {n: v["sha256"] for n, v in transaction.items() if n != pkg.fullname}
+            if record.get("companions", {}) != others:
+                continue
+        matches.append(record.get("supported"))
+    if not matches or any(type(v) is not bool or v != matches[0] for v in matches):
+        return "unverified"
+    return "confirmed" if matches[0] else "unsupported"
+
+
+def linked_library():
+    # A service mapping alone does not identify the provider used by the CLI probe.
+    listing = run("ldd", "/usr/bin/openssl") or ""
+    owners = {}
+    for kind, path in re.findall(r"^\s*lib(ssl|crypto)\.so\S* => (/\S+)", listing, re.M):
+        owner = run("dpkg-query", "-S", str(Path(path).resolve())) or ""
+        if owner.count(": ") != 1 or "\n" in owner:
+            return None
+        owners[kind] = owner.split(": ")[0]
+    if owners.get("crypto") == owners.get("ssl"):
+        return owners.get("crypto")
+    return None
+
+
+def plan(cache):
+    caps = capabilities()
+    mappings = runtime()
+    blocked, targets, rows = [], [], {}
+    names = list(BASE) + sorted(n for n in cache.keys() if LIB.fullmatch(n) and cache[n].is_installed)
+    if "openssh-sftp-server" in cache and cache["openssh-sftp-server"].is_installed:
+        names.append("openssh-sftp-server")
+    for service, path in mappings:
+        log("INFO", f"{service}: {path}")
+        if path.endswith(" (deleted)") or path == "inaccessible":
+            blocked.append(f"{service}: restart or inspect runtime libraries")
+        elif path.startswith("/"):
+            owner = run("dpkg-query", "-S", path)
+            if not owner or owner.split(":")[0] not in names:
+                blocked.append(f"{service}: unmanaged library {path}")
+    missing = {name for name in BASE if name in cache and cache[name].is_installed
+               and caps.get(name) is False}
+    bundled = json.loads(BUNDLED_JSON, object_pairs_hook=unique_fields)
+    if any("transaction" not in r for r in bundled):
+        raise ValueError("bundled records require complete transaction evidence")
+    records = bundled + lab_results()
+    linked = linked_library() if "openssl" in missing and any(LIB.fullmatch(n) for n in names) else None
+    covered = set()
+    unknown = []
+    companions = set()
+    for name in names:
+        pkg = cache[name] if name in cache else None
+        installed = pkg.installed.version if pkg and pkg.is_installed else None
+        cand = pkg.candidate if pkg else None
+        available = cand.version if cand else None
+        cap = caps.get("openssl" if LIB.fullmatch(name) else name)
+        reason = "not installed"
+        purpose = None
+        assessment = None
+        library = bool(LIB.fullmatch(name) and linked and pkg.fullname == linked)
+        if installed:
+            if pkg._pkg.selected_state == apt_pkg.SELSTATE_HOLD:
+                reason = "held"
+            elif not cand or not cand.downloadable:
+                reason = "no repository candidate"
+            elif apt_pkg.version_compare(available, installed) < 0:
+                reason = "downgrade"
+            elif any(apt_pkg.version_compare(v.version, available) > 0 and v.downloadable
+                     and not all(o.archive.endswith("-backports") for o in v.origins)
+                     for v in pkg.versions):
+                reason = "newer version excluded by APT policy"
+            elif installed == available:
+                reason = "current"
+            else:
+                reason = "upgrade available"
+                if name in missing or library:
+                    cli = rows["openssl"]["installed"] if library else None
+                    assessment = assess(pkg, records, cli)
+                    purpose = {"confirmed": "pqc_required", "unsupported": "pqc_unsupported",
+                               "unverified": "pqc_unverified"}[assessment]
+                    if assessment == "confirmed" and not (library and "openssl" in covered):
+                        targets.append(name)
+                        covered.add("openssl" if library else name)
+                    elif library and "openssl" in covered:
+                        purpose = "library_alternative"
+                    if library and assessment != "unsupported":
+                        companions.add(name)
+                elif LIB.fullmatch(name) and "openssl" in missing:
+                    assessment, purpose = "unverified", "pqc_unverified"
+                    companions.add(name)
+                else:
+                    purpose = "ordinary" if cap is not None or name not in BASE else "unknown"
+                    if name.startswith("openssh-") and missing.intersection(BASE[:2]):
+                        companions.add(name)
+            if reason == "held":
+                if name in missing:
+                    blocked.append(name + ": held")
+            elif reason not in ("current", "upgrade available"):
+                blocked.append(name + ": " + reason)
+        if installed and cap is None and (name in BASE or LIB.fullmatch(name)):
+            unknown.append(name)
+            log("WARN", name + ": ML-KEM capability unknown")
+        rows[name] = dict(installed=installed, candidate=available, reason=reason, capability=cap,
+                          upgrade_purpose=purpose, candidate_capability=assessment,
+                          candidate_sha256=cand.record.get("SHA256") if assessment else None)
+        log("WARN" if action == "audit" and installed and cap is False else "INFO",
+            f"{name}: {installed} -> {available}, {reason}, ML-KEM={cap}, purpose={purpose}")
+    if not any(rows[n]["installed"] for n in BASE):
+        blocked.append("no installed capability probe")
+    for name in unknown:
+        if name == "openssh-server" and os.geteuid():
+            blocked.append("insufficient privileges: rerun planning as root for sshd -T")
+        else:
+            blocked.append(name + ": unknown capability; check executable, providers and probe permissions")
+    # A complete, separately approved SSH transaction can be independent of
+    # a measured TLS limitation. No unknown, held or upgradable TLS component.
+    ssh_only = (policy == "hybrid" and missing == set(BASE) and covered == set(BASE[:2])
+                and linked is not None and all(row["reason"] == "current"
+                    for n, row in rows.items() if n == "openssl" or LIB.fullmatch(n)))
+    for name in sorted(missing.difference(covered)):
+        if ssh_only and name == "openssl":
+            continue
+        candidates = [rows[name]]
+        if name == "openssl":
+            candidates.extend(row for n, row in rows.items() if LIB.fullmatch(n))
+        states = {row["candidate_capability"] for row in candidates}
+        if "unverified" in states:
+            blocked.append(name + ": missing, stale or conflicting evidence; review exact lab results")
+        elif "unsupported" in states:
+            blocked.append(name + ": unsupported candidate; select a supported distribution build")
+        else:
+            blocked.append(name + ": unavailable upgrade; check holds, pins and distribution indexes")
+    result = dict(scope="ssh_only" if ssh_only else "system", linked_library=linked, packages=rows, transaction=[], blocked=blocked, runtime=mappings)
+    report["plan"] = result
+    if cache.broken_count or cache.get_changes() or run("dpkg", "--audit") != "":
+        blocked.append("incomplete dpkg state")
+    if any(rows[name]["reason"] == "held" for name in missing):
+        # Do not ask the resolver to break a hold to satisfy a sibling.
+        return result
+    requested = tuple(targets)
+    for name in requested:
+        cache[name].mark_upgrade()
+    for pkg in sorted(cache.get_changes(), key=lambda p: p.fullname):
+        old = pkg.installed.version if pkg.installed else None
+        new = pkg.candidate.version if pkg.candidate and not pkg.marked_delete else None
+        if pkg.name in companions and pkg.name not in targets:
+            # Only the resolver may pull in an installed sibling.
+            rows[pkg.name]["upgrade_purpose"] = "pqc_companion"
+            targets.append(pkg.name)
+        purpose = rows.get(pkg.name, {}).get("upgrade_purpose")
+        change = dict(package=pkg.fullname, before=old, after=new, purpose=purpose)
+        result["transaction"].append(change)
+        log("INFO", f"simulate {pkg.fullname}: {old} -> {new} ({purpose})")
+        if (pkg.name not in targets or not pkg.marked_upgrade or pkg.marked_delete
+                or pkg._pkg.selected_state == apt_pkg.SELSTATE_HOLD
+                or old != rows[pkg.name]["installed"] or new != rows[pkg.name]["candidate"]):
+            blocked.append("unexpected change: " + pkg.fullname)
+            continue
+        try:
+            validate(pkg.candidate)
+            change["sources"] = sorted((o.site, o.archive, o.component) for o in pkg.candidate.origins)
+            change["sha256"] = pkg.candidate.record["SHA256"]
+        except (ValueError, OSError, KeyError) as error:
+            blocked.append(f"{pkg.name}: {error}")
+    # Bind every direct request to the same complete resolver result.
+    transaction = {c["package"]: dict(version=c["after"], sha256=c.get("sha256"))
+                   for c in result["transaction"]}
+    runtime_versions = {cache[n].fullname: row["installed"] for n, row in rows.items()
+                        if row["installed"] and (LIB.fullmatch(n) or n == "openssl")}
+    result["runtime_versions"] = runtime_versions
+    starting = {c["package"]: c["before"] for c in result["transaction"]}
+    for name in requested:
+        cli = rows["openssl"]["installed"] if LIB.fullmatch(name) else None
+        eligible = [r for r in records if "transaction" in r or len(requested) == 1]
+        eligible = [r for r in eligible if r.get("scope", "system") == result["scope"]]
+        eligible = [r for r in eligible if "observation" not in r
+                    or r["observation"].get("before") == starting]
+        if (any(not re.fullmatch("[0-9a-f]{64}", v["sha256"] or "") for v in transaction.values())
+                or assess(cache[name], eligible, cli, (transaction, runtime_versions)) != "confirmed"):
+            blocked.append(name + ": unverified candidate combination; test the full transaction and runtime")
+    if cache.broken_count or len(result["transaction"]) != len(targets):
+        blocked.append("incomplete simulation")
+    return result
+
+
+def confirm(packages):
+    with open("/dev/tty", "w") as tty:
+        warning = ("Packages may restart services. Rollback covers config only. "
+                   if packages else "Configuration only. No packages will be installed. ")
+        if report["plan"]["scope"] == "ssh_only":
+            warning += "SSH ONLY. TLS remains unsupported. "
+        tty.write(warning + "Type UPGRADE to proceed with remediation: ")
+        tty.flush()
+    with open("/dev/tty") as tty:
+        return tty.readline().strip() == "UPGRADE"
+
+
+class MigrationFailure(RuntimeError):
+    """A completed transaction did not establish readiness."""
+
+
+def record_versions(before, cache):
+    after = report["after"] = {}
+    for change in before["transaction"]:
+        name = change["package"]
+        pkg = cache[name] if name in cache else None
+        after[name] = pkg.installed.version if pkg and pkg.installed else None
+        log("INFO", f"{name}: {change['before']} -> installed {after[name]}")
+    return after
+
+
+def verify(before, cache):
+    after = record_versions(before, cache)
+    if any(after[c["package"]] != c["after"] for c in before["transaction"]):
+        raise RuntimeError("installed versions differ from plan")
+    if cache.broken_count or run("dpkg", "--audit") != "":
+        raise RuntimeError("dpkg health check failed")
+    if before["transaction"]:
+        report["package_status"] = "installed"
+        log("FIX", "APT installation and package versions verified")
+    report["migration_status"] = "unverified"
+    current = runtime()
+    for service, path in before["runtime"]:
+        if (service, "running") not in current:
+            raise MigrationFailure(service + " stopped")
+    for service, path in current:
+        if path.endswith(" (deleted)") or path == "inaccessible":
+            raise MigrationFailure(service + " requires restart or inspection")
+        if path.startswith("/"):
+            owner = run("dpkg-query", "-S", path)
+            if not owner or owner.split(":")[0] not in before["packages"]:
+                raise MigrationFailure(service + " loaded an unmanaged library")
+    if ("nginx", "running") in current and run("nginx", "-t") is None:
+        raise MigrationFailure("nginx health check failed")
+    report["readiness_before"] = report.get("readiness")
+    caps = report["capabilities_after"] = capabilities()
+    for name in BASE:
+        if name == "openssl" and before["scope"] == "ssh_only" and caps[name] is False:
+            continue
+        if before["packages"][name]["installed"] and not caps[name]:
+            raise MigrationFailure(name + " ML-KEM capability missing or unknown")
+    if Path("/run/reboot-required").exists():
+        log("WARN", "system reports reboot required")
+
+
+def configure():
+    # Delegate backups, syntax validation, reloads and local handshake checks
+    # to the original script, with no upgrade flag or remote targets.
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "audit.json"
+        args = ["bash", script, "--apply", "--policy", policy, "--json", str(path)]
+        if quiet == "1":
+            args.append("--quiet")
+        rc = subprocess.call(args)
+        if rc not in (0, 1, 2):
+            raise RuntimeError("configuration audit failed")
+        audit = json.loads(path.read_text())
+        if audit.get("summary", {}).get("fixes"):
+            # The first audit records pre-repair configuration findings.
+            # Retain them separately and measure the resulting live policy.
+            report["repair_checks"] = audit["checks"]
+            fixes = [c for c in audit["checks"] if c["status"] == "FIX"]
+            args.remove("--apply")
+            rc = subprocess.call(args)
+            if rc not in (0, 1, 2):
+                raise RuntimeError("post-repair audit failed")
+            checks.extend(fixes)
+            audit = json.loads(path.read_text())
+        checks.extend(audit["checks"])
+        observed = audit.get("negotiations", [])
+        report.setdefault("readiness", {})["negotiations"] = observed
+        if "ssh_server" in report["readiness"] and report["plan"]["packages"]["openssh-server"]["installed"]:
+            effective = run("sshd", "-T") or ""
+            report["readiness"]["ssh_server"]["configuration"] = family(kex_list(effective))
+        if "ssh_client" in report["readiness"] and report["plan"]["packages"]["openssh-client"]["installed"]:
+            client = kex_list(run("ssh", "-G", "pqc-check.invalid"))
+            report["readiness"]["ssh_client"]["configured_first"] = family((client or "").split(",")[0])
+        if "tls" in report["readiness"] and ("nginx", "running") in report["plan"]["runtime"]:
+            dump = run("nginx", "-T") or ""
+            directives = re.findall(r"^\s*ssl_ecdh_curve\s+([^;\s]+)\s*;", dump, re.M)
+            # Keep individual overrides distinct across virtual hosts.
+            report["readiness"]["tls"]["nginx_overrides"] = [
+                family(value.replace("/", ":").replace("?", "")) for value in directives]
+        report["readiness"]["configuration_checks"] = [
+            c for c in audit["checks"] if c["section"] in ("OpenSSH server", "OpenSSH client", "nginx")]
+        if report["plan"]["packages"]["openssh-server"]["installed"]:
+            if not any(c["protocol"] == "ssh" and c["algorithm"] == SSH for c in observed):
+                rc = max(rc, 1)
+                log("WARN", "Fresh local SSH ML-KEM negotiation not verified")
+        if not any(c["protocol"] == "tls" and c["algorithm"] == TLS
+                   and c["enforcement"] in ("hybrid_preferred", "classical_rejected") for c in observed):
+            if report["plan"]["packages"]["openssl"]["installed"]:
+                log("WARN", "No confirmed local TLS hybrid handshake")
+                rc = max(rc, 1)
+        return rc
+
+
+def workflow():
+    if action == "apply" and os.geteuid():
+        raise RuntimeError("insufficient privileges: --upgrade --apply requires root")
+    first = plan(apt.Cache(memonly=True))
+    if first["blocked"]:
+        report["package_status"] = "blocked"
+        log("INFO", "Resolve blockers and rerun --upgrade --dry-run before applying")
+        for reason in first["blocked"]:
+            log("FAIL", "blocked: " + reason)
+        return 2
+    packages = bool(first["transaction"])
+    if first["scope"] == "ssh_only":
+        log("WARN", "SSH packages only. TLS remains blocked. No configuration changes. "
+            "Review distribution TLS support separately.")
+    if packages:
+        log("WARN" if action == "audit" else "INFO", "Upgrades may restart services. "
+            "Configuration rollback cannot undo packages.")
+    else:
+        report["package_status"] = "not_needed"
+        log("INFO", "No PQC dependency changes")
+    if action != "apply":
+        return int(packages or any(c["status"] == "WARN" for c in checks))
+    if quiet == "1" or not confirm(packages):
+        raise RuntimeError("transaction not confirmed")
+    with apt_pkg.SystemLock(), apt_pkg.FileLock("/var/lib/apt/lists/lock"):
+        cache = apt.Cache(memonly=True)
+        if plan(cache) != first:
+            report["confirmed_plan"] = first
+            raise RuntimeError("plan changed after confirmation")
+        if packages:
+            os.environ["DEBIAN_FRONTEND"] = "noninteractive"
+            report["package_status"] = "failed"
+            try:
+                if not cache.commit(allow_unauthenticated=False):
+                    raise RuntimeError("install failed")
+            except Exception:
+                record_versions(first, apt.Cache(memonly=True))
+                raise
+            report["package_status"] = "unverified"
+            cache = apt.Cache(memonly=True)
+        verify(first, cache)
+    if first["scope"] == "ssh_only":
+        report["migration_status"] = "partial"
+        report["migration"] = {"ssh": "capability_installed", "tls": "unsupported"}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "ssh.json"
+            port = next((line.split()[1] for line in (run("sshd", "-T") or "").splitlines()
+                         if line.startswith("port ")), "22")
+            rc = subprocess.call(["bash", script, "--no-local", "--probe-ssh", "127.0.0.1:" + port,
+                                  "--json", str(path), "--quiet"])
+            if rc in (0, 1, 2) and path.exists():
+                observed = json.loads(path.read_text()).get("negotiations", [])
+                report["readiness"]["negotiations"] = observed
+                if any(c["protocol"] == "ssh" and c["algorithm"] == SSH for c in observed):
+                    report["migration"]["ssh"] = "mlkem_negotiated"
+        log("FAIL", "Partial migration: SSH " + report["migration"]["ssh"] +
+            ". TLS unsupported. Verify a fresh administrative session.")
+        return 2
+    rc = configure()
+    if any(c["status"] == "WARN" for c in checks):
+        rc = max(rc, 1)
+    report["migration_status"] = ("verified", "unverified", "failed")[rc]
+    return rc
+
+
+def main():
+    global apt, apt_pkg
+    try:
+        import apt
+        import apt_pkg
+        apt_pkg.config.set("Dir::Cache::srcpkgcache", "")
+        if release()[0] not in ("debian", "ubuntu"):
+            raise RuntimeError("only Debian and Ubuntu APT are supported")
+        rc = workflow()
+    except MigrationFailure as error:
+        report["migration_status"] = "failed"
+        log("FAIL", f"Migration failed: {error}")
+        rc = 2
+    except Exception as error:
+        hint = " (requires distro python3-apt)" if isinstance(error, ImportError) else ""
+        log("FAIL", f"APT blocked: {error}{hint}")
+        rc = 3
+    counts = {key: sum(c["status"] == status for c in checks)
+              for key, status in zip(("ok", "warnings", "failures", "fixes"),
+                                     ("OK", "WARN", "FAIL", "FIX"))}
+    rc = max(rc, 2 if counts["failures"] else 1 if counts["warnings"] else 0)
+    report.update(summary=counts, exit_code=rc)
+    if output:
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", dir=Path(output).parent, delete=False) as tmp:
+                json.dump(report, tmp, indent=2)
+                tmp.write("\n")
+            os.replace(tmp.name, output)
+        except OSError as error:
+            print(error, file=sys.stderr)
+            return 3
+    return 0 if zero == "1" and rc < 3 else rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+PYAPT
+}
+
 # ------------------------------------------------------------------ main ---
 
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --apply) ACTION=apply ;;
-    --rollback) ACTION=rollback; [[ ${2:-} =~ ^[0-9]{8}-[0-9]{6}$ ]] && { ROLLBACK_ID=$2; shift; } ;;
+    --json|--policy|--probe|--probe-ssh|--skip-ports|--timeout)
+      [[ -n ${2:-} && $2 != --* ]] || die "$1 requires a value" ;;
+  esac
+  case $1 in
+    --upgrade) UPGRADE=1 ;;
+    --dry-run) DRY_RUN=1 ;;
+    --apply) [[ $ACTION != rollback ]] || die "conflicting actions"; ACTION=apply ;;
+    --rollback) [[ $ACTION != apply ]] || die "conflicting actions"; ACTION=rollback; [[ ${2:-} =~ ^[0-9]{8}-[0-9]{6}$ ]] && { ROLLBACK_ID=$2; shift; } ;;
     --policy) POLICY=${2:-}; shift; [[ $POLICY =~ ^(hybrid|strict|cnsa)$ ]] || die "--policy hybrid|strict|cnsa" ;;
     --probe) PROBE_TLS=${2:-}; shift ;;
     --probe-ssh) PROBE_SSH=${2:-}; shift ;;
@@ -749,6 +1435,15 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
+if (( UPGRADE )); then
+  [[ $ACTION != rollback && $LOCAL == 1 && -z $PROBE_TLS$PROBE_SSH && $SKIP_PORTS == 22 && $TIMEOUT == 4 ]] ||
+    die "--upgrade requires local mode without rollback or probe options"
+  [[ $ACTION != apply || ( $DRY_RUN == 0 && $QUIET == 0 ) ]] || die "upgrade apply requires interactive mode"
+  [[ -x /usr/bin/python3 ]] || die "--upgrade requires distro Python 3"
+  dependency_planner
+  exit $?
+fi
+(( DRY_RUN == 0 )) || die "--dry-run requires --upgrade"
 [[ $ACTION == rollback ]] && do_rollback
 if [[ -n $JSON_FILE ]]; then JREC=$(mktemp) || die "mktemp failed"; trap 'rm -f "$JREC"' EXIT; fi
 [[ $ACTION == apply ]] && ! is_root && die "--apply needs root"

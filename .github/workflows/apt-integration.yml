@@ -1,0 +1,36 @@
+name: APT integration
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+concurrency:
+  group: apt-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  containers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {image: 'debian:12', label: bookworm}
+          - {image: 'debian:13', label: trixie}
+          - {image: 'ubuntu:24.04', label: noble}
+          - {image: 'ubuntu:26.04', label: resolute}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - id: inventory
+        run: bash linux/tests/integration/run.sh '${{ matrix.image }}' inventory
+      - id: transaction
+        if: ${{ !cancelled() }}
+        run: bash linux/tests/integration/run.sh '${{ matrix.image }}' transaction
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: apt-${{ matrix.label }}
+          path: |
+            ${{ steps.inventory.outputs.reports }}
+            ${{ steps.transaction.outputs.reports }}
+          retention-days: 14

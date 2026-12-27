@@ -1,0 +1,56 @@
+name: VM acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      distro:
+        type: choice
+        options: [debian13, debian12, ubuntu2404, ubuntu2604, all]
+        default: debian13
+      scenario:
+        type: choice
+        options: [smoke, full, migration, recovery]
+        default: smoke
+  push:
+    branches: [feature/dependency-planner]
+    paths:
+      - '.github/workflows/vm-acceptance.yml'
+      - 'linux/tests/vm/*.py'
+      - 'linux/tests/vm/*.json'
+      - 'linux/tests/vm/*.sh'
+      - 'linux/pqc-check.sh'
+permissions:
+  contents: read
+concurrency:
+  group: vm-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: true
+jobs:
+  virtual:
+    timeout-minutes: 80
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: ${{ fromJSON(inputs.distro && inputs.distro != 'all' && format('["{0}"]', inputs.distro) || '["debian12","debian13","ubuntu2404","ubuntu2604"]') }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare ephemeral runner
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils xorriso python3-jsonschema
+          if test -c /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
+          PATH="/usr/bin:$PATH" linux/tests/vm/run.sh --check-host
+      - id: vm
+        env:
+          DISTRO: ${{ matrix.distro }}
+          SCENARIO: ${{ inputs.scenario || 'full' }}
+        run: |
+          export PATH="/usr/bin:$PATH"
+          linux/tests/vm/run.sh --distro "$DISTRO" --scenario "$SCENARIO"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && steps.vm.outputs.reports
+        with:
+          name: vm-${{ matrix.distro }}
+          path: ${{ steps.vm.outputs.reports }}
+          retention-days: 10

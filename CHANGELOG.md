@@ -1,0 +1,20 @@
+# Changelog
+
+## Experimental v0.1.0 (unreleased)
+
+This version describes the experimental APT extension. The upstream script
+version and licensing remain separate.
+
+* Added two independently reviewed, expiring Bookworm amd64 SSH observations
+  with exact package, runtime, starting version and scope checks.
+* Separated classical, SNTRUP, ML-KEM and unknown exchange reports. Live SSH
+  requires completion of key exchange. TLS preference and classical rejection
+  are reported separately.
+* SSH-only installation reports partial migration and retains exit 2 when TLS
+  is unsupported. Existing confirmation, package authentication and rollback
+  boundaries remain in place.
+* Added scheduled proposal generation, bundle-only VM acceptance, jsonschema
+  preflight and safer temporary files for Linux JSON reports.
+
+See the [APT support matrix](linux/APT.md#experimental-v010-support-matrix)
+for tested combinations, evidence expiration and limitations.

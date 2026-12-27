@@ -1,5 +1,18 @@
 # PQC Readiness
 
+[![CI](https://github.com/wed3/pqc-remediate/actions/workflows/ci.yml/badge.svg?branch=feature%2Fdependency-planner)](https://github.com/wed3/pqc-remediate/actions/workflows/ci.yml)
+
+**Experimental v0.1.0 preparation (Phase 1D).** For Debian 12/13 and Ubuntu 24.04/26.04,
+start with `./linux/pqc-check.sh --upgrade --dry-run --json plan.json`.
+Inspect `plan.blocked` before considering changes. A package installation can
+succeed while migration remains partial. CI output cannot authorize an upgrade.
+The reviewed Debian 12 bundle covers one exact amd64 SSH transaction and
+expires on 26 January 2027. TLS remains unsupported on that combination.
+See the [support matrix](linux/APT.md#experimental-v010-support-matrix)
+and [changelog](CHANGELOG.md).
+See [headless VM acceptance](linux/tests/vm/README.md), [evidence review, tests and VM recovery](linux/APT.md) and
+[container test results](https://github.com/wed3/pqc-remediate/actions/workflows/apt-integration.yml).
+
 > **In development and testing.** Published early on purpose: the scripts are still changing and are being validated on one small mixed fleet (Debian 12/13, Ubuntu 24.04, Raspbian 13, FreeBSD 15.1, OPNsense, Windows Server 2025). Options, checks and output may change without notice. Run the audit first, read what it says, then decide; use `--apply` only after testing on a non-critical host.
 
 One script per OS, in the OS's own language, that checks whether a machine's **key exchanges are post-quantum** and fixes what can be fixed safely:
@@ -66,6 +79,8 @@ The live probe tests exactly this case. It offers `*X25519:*X25519MLKEM768`, i.e
 ## Usage
 
 ### Linux
+
+For optional Debian and Ubuntu dependency planning, see the [APT guide](linux/APT.md). Use `./linux/pqc-check.sh --upgrade --dry-run` to review cached candidates without installing anything.
 
 ```bash
 sudo ./linux/pqc-check.sh                      # read-only audit, exit 0/1/2 = ok/warn/fail
@@ -195,7 +210,7 @@ The audit ran on 12 machines. Most Debian 13 hosts were already hybrid by defaul
 
 Things the audit found that no script can fix:
 
-- **OpenSSL 3.0 hosts** (Debian 12, Ubuntu 24.04): no ML-KEM in TLS until the OS moves to Debian 13 / Ubuntu 26.04. Their SSH still gets a PQ hybrid (`sntrup761x25519`), just not the NIST one. Services that bundle their own OpenSSL already negotiate `X25519MLKEM768` on those hosts: the Wazuh dashboard, API and enrollment do.
+- **OpenSSL 3.0 hosts** (Debian 12, Ubuntu 24.04): no ML-KEM in TLS until the OS moves to Debian 13 / Ubuntu 26.04. Their stock SSH can negotiate a SNTRUP hybrid. The reviewed Debian 12 backport also supports ML-KEM. Services that bundle their own OpenSSL already negotiate `X25519MLKEM768` on those hosts: the Wazuh dashboard, API and enrollment do.
 - **Windows' built-in OpenSSH 9.5** has no PQ key exchange. SSH sessions started from Windows stay classical until Win32-OpenSSH 10.x is installed.
 - Exim (GnuTLS) and PostgreSQL 17 negotiate classical TLS, but only on loopback.
 

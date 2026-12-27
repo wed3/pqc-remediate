@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "array",
+  "uniqueItems": true,
+  "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["distro", "codename", "package", "version", "sha256", "algorithm", "supported"],
+    "properties": {
+      "distro": {"enum": ["debian", "ubuntu"]},
+      "codename": {"type": "string", "pattern": "^[a-z]+$"},
+      "package": {"$ref": "#/$defs/name"},
+      "version": {"$ref": "#/$defs/version"},
+      "sha256": {"$ref": "#/$defs/hash"},
+      "algorithm": {"enum": ["mlkem768x25519-sha256", "X25519MLKEM768", "SecP384r1MLKEM1024"]},
+      "scope": {"enum": ["ssh_only", "system"]},
+      "observation": {
+        "type": "object", "additionalProperties": false,
+        "required": ["environment", "tested", "commit", "run", "ssh", "tls", "before"],
+        "properties": {
+          "environment": {"const": "qemu-amd64"},
+          "tested": {"type": "integer", "minimum": 1},
+          "commit": {"type": "string", "pattern": "^[a-f0-9]{40}$"},
+          "run": {"type": "string", "pattern": "^[0-9]+$"},
+          "ssh": {"type": "string"}, "tls": {"type": "string"},
+          "before": {"type": "object", "propertyNames": {"$ref": "#/$defs/name"}, "additionalProperties": {"$ref": "#/$defs/version"}}
+        }
+      },
+      "supported": {"type": "boolean"},
+      "openssl_version": {"$ref": "#/$defs/version"},
+      "companions": {"type": "object", "propertyNames": {"$ref": "#/$defs/name"}, "additionalProperties": {"$ref": "#/$defs/hash"}},
+      "expires": {"type": "integer", "minimum": 1},
+      "runtime": {"type": "object", "propertyNames": {"$ref": "#/$defs/name"}, "additionalProperties": {"$ref": "#/$defs/version"}},
+      "transaction": {
+        "type": "object", "minProperties": 1,
+        "propertyNames": {"$ref": "#/$defs/name"},
+        "additionalProperties": {
+          "type": "object", "additionalProperties": false,
+          "required": ["version", "sha256"],
+          "properties": {"version": {"$ref": "#/$defs/version"}, "sha256": {"$ref": "#/$defs/hash"}}
+        }
+      }
+    },
+    "dependentRequired": {"observation": ["transaction"], "transaction": ["runtime", "expires"], "expires": ["transaction"], "runtime": ["transaction"]},
+    "not": {"required": ["transaction", "companions"]}
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z0-9.+-]+:[a-z0-9-]+$"},
+    "version": {"type": "string", "pattern": "^[a-zA-Z0-9.+:~-]+$"},
+    "hash": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}
