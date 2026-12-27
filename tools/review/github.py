@@ -10,7 +10,8 @@ REPO = "wed3/pqc-remediate"
 
 
 def read(endpoint, limit=2 * 1024**2, timeout=45):
-    process = subprocess.Popen(["gh", "api", "--hostname", "github.com", f"repos/{REPO}/{endpoint}"],
+    process = subprocess.Popen(["gh", "api", "--hostname", "github.com", "-H", "Cache-Control: no-cache",
+                                f"repos/{REPO}/{endpoint}"],
                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     data = bytearray()
     deadline = time.monotonic() + timeout

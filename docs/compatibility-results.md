@@ -54,18 +54,22 @@ certificate signatures. See [VM acceptance](../linux/tests/vm/README.md) and
 
 ## Ubuntu 22.04 SSH controls
 
-The Jammy guest at `3901699f317bed45164a033ba2d9cfec80695f2a` in
-[VM run 52184593645](https://github.com/wed3/pqc-remediate/actions/runs/52184593645)
-completed twelve authenticated controls: A/B curve25519-sha256, C/D
-sntrup761x25519-sha512@openssh.com, with unchanged packages and defaults, stable
-repeat execution and a fresh classical connection after scoped-file removal.
+[VM run 52186752562](https://github.com/wed3/pqc-remediate/actions/runs/52186752562)
+passed the expected blocked case at `528ad35120b932e61233ab7fc38fc0445b8cd4a0`.
+Its twelve authenticated controls measured A/B curve25519-sha256 and C/D
+sntrup761x25519-sha512@openssh.com, with unchanged packages and defaults,
+stable repeat execution and fresh classical connections after scoped-file removal.
 Host/Match/Include restrictions were checked. These are twelve repeated controls
-in one guest, not twelve independent reproductions. The full job subsequently
-failed a harness assertion expecting false instead of the production CLI's
-conservative unknown OpenSSL capability. No package change was authorized.
-The corrected acceptance test preserves unknown as distinct from unsupported.
+in one guest, not twelve independent reproductions.
+
+The production CLI conservatively reported unknown OpenSSL capability and refused
+an upgrade without confirmation or package changes. Unknown remains distinct from
+unsupported. The run also passed SSH continuity, reboot, snapshot restoration,
+and read-only restrictive-policy, drift and stopped-nginx controls. The report ZIP
+matched API SHA-256
+`446e58a4e04c90f6f69e57be6af3b1d8a35447567afbfd4b8ab16bb4ead2808f`.
 Global SNTRUP remediation remains report-only; no new production apply option
-was introduced.
+was introduced. SNTRUP is not ML-KEM, and TLS remained X25519.
 
 ## Arm64 VM feasibility
 
@@ -77,3 +81,48 @@ The report ZIP matched API SHA-256
 `f2d27f23d64aab8e0367ce775cdd3f2ea51fca913032130cba51f9c70385bb13`.
 A separate arm64/UEFI harness and an appropriate emulation budget or native KVM
 runner are still required. Native arm64 container results do not fill that gap.
+
+## Official cloud controls and recovery
+
+[Run 52184685151](https://github.com/wed3/pqc-remediate/actions/runs/52184685151)
+passed all five amd64 official-image controls at
+`3901699f317bed45164a033ba2d9cfec80695f2a`. All five per-platform archive digests
+were checked against GitHub metadata. Each used TCG and passed continuity,
+repeat execution, cold reboot and snapshot restoration. These are instrumented
+cloud images and configuration-only A/D controls; B/C package transactions were
+not performed.
+
+| Guest | SSH A → D | TLS A → D | Review finding |
+|---|---|---|---|
+| Debian 12 | SNTRUP → SNTRUP | X25519 → X25519 | lifecycle-blocked for package evidence |
+| Debian 13 | ML-KEM → ML-KEM | X25519MLKEM768 → same | already capable |
+| Ubuntu 22.04 | curve25519 → SNTRUP | X25519 → X25519 | configuration-only |
+| Ubuntu 24.04 | SNTRUP → SNTRUP | X25519 → X25519 | already capable SSH; classical TLS |
+| Ubuntu 26.04 | ML-KEM → ML-KEM | X25519MLKEM768 → same | already capable |
+
+The combined archive review contains 78 source records, 77 distinct reports and
+one relabelled copy: 21 lifecycle-blocked, 41 already capable, 15 configuration-only,
+and zero proposals. All remain untrusted. This extends the retained native
+amd64/arm64 dataset; it does not create independent package-gain corroboration.
+
+The [Debian 13 recovery job](https://github.com/wed3/pqc-remediate/actions/runs/52186368298/job/161375552490)
+passed at `d4e8078ca21f7b485dd869e4c5bff97343ace6c3`, including the original-image
+audit, restrictive administrator preference, preserved drift, stopped service,
+production CLI configuration apply, repeat, reboot, rollback, strict SSH and
+snapshot restoration. Its ZIP matched
+`70e8005b3e1692e36e56e5e8ee73828f4345552d69988fad2d432e454ec858d8`.
+Earlier Debian 12, Debian 13 and Ubuntu 24.04/26.04 acceptance jobs passed their
+blocked/configuration cases at `3901699f317bed45164a033ba2d9cfec80695f2a`; the
+separate corrected Jammy run above supplies its accepted result.
+
+## Review limits
+
+No real package-dependent gain was found, so positive independent reproduction
+and human-review promotion remain unexercised. Current v1 records cannot become
+ready for promotion without complete original-archive, signed-origin and production
+recovery proof. Dry-run preparation produced no evidence patch or actual PR.
+Workflow schedules and completion triggers require the files on main; feature
+pushes tested read-only development behavior. Bookworm backports remain suspended
+and the policy review deadline remains 27 March 2027. No administrator evidence,
+production authorization, signed database distribution, DNF or pacman support
+was added.

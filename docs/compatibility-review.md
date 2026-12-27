@@ -65,8 +65,9 @@ remains incomplete. No production SSH remediation was authorized by this review.
 
 The Evidence review workflow accepts a manual compatibility run ID, checks weekly,
 and follows successful compatibility runs on main. Workflow-run events from forks
-and development refs are ignored. The checkout uses the immutable workflow-definition SHA from main for
-workflow-run events; manual development tests use their selected workflow commit. Actions are pinned
+and development refs are ignored. The checkout uses the immutable workflow-definition
+SHA from main for workflow-run events; manual development tests use their selected
+workflow commit. Actions are pinned
 to immutable revisions. Acquisition verifies opaque ZIP sizes and API digests
 before processing. Metadata reads are bounded and time limited. Credentials are
 absent from offline review and never saved in artifacts.
@@ -132,3 +133,10 @@ matches. Reproduction records bind their source run and a new disposable guest
 identity. The reviewer checks the dedicated reproduction workflow independently,
 and distinguishes a matching separate VM run from a relabelled copy. A matching
 repeat still cannot fill missing original-archive or production recovery evidence.
+
+The [measured results](compatibility-results.md) combine the retained dataset and
+five new cloud controls: 78 source records, 77 distinct reports, one relabelled
+copy, 21 lifecycle blocks, 41 already capable reports, 15 configuration-only
+reports and zero proposals. API verification still leaves all development and
+historical observations untrusted. A matching hash or a green development run is
+not production authorization.
