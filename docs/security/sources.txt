@@ -22,3 +22,9 @@ https://security-tracker.debian.org/tracker/CVE-2026-35414
 https://security-tracker.debian.org/tracker/CVE-2026-35385
 https://security-tracker.debian.org/tracker/CVE-2026-35387
 https://security-tracker.debian.org/tracker/CVE-2026-35388
+https://security-tracker.debian.org/tracker/DSA-6204-1
+https://www.debian.org/security/2026/dsa-6204
+https://wiki.debian.org/LTS
+https://wiki.ubuntu.com/UbuntuBackports
+https://www.debian.org/security/faq
+https://www.debian.org/security/2026/dsa-6204.en.html

@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [3]
+        group: [4]
     env:
       GROUP: ${{ matrix.group }}
     steps:
