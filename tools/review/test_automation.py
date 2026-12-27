@@ -77,7 +77,7 @@ class Prepare(unittest.TestCase):
         self.addCleanup(fixture.doCleanups)
         self.r = fixture.r
         self.item = dict(record=self.r)
-        self.row = dict(id=digest(self.r), category="awaiting_reproduction", provenance="verified")
+        self.row = dict(id=digest(self.r), category="awaiting_reproduction", provenance="verified", expires=self.r["expires"])
         self.report = dict(observations=[self.row])
 
     def test_no_empty_pr(self):
@@ -93,6 +93,11 @@ class Prepare(unittest.TestCase):
         self.assertEqual(result["proposals"], [])
         self.assertEqual(prepare([self.item]*2, self.report), result)
         self.assertIn("No PR created", preview(result))
+
+    def test_preview_retains_earliest_copy_expiry(self):
+        self.row["expires"] = self.r["expires"] - 60
+        result = prepare([self.item], self.report)
+        self.assertEqual(result["reproduction_requests"][0]["expires"], self.row["expires"])
 
     def test_unverified_not_staged(self):
         self.row["provenance"] = "unverified"

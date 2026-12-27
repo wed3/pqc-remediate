@@ -267,6 +267,12 @@ Python and jsonschema 4.18+ (the distribution package also works in the matrix).
   without arguments to check that bundle. Alternatively an administrator can
   install reviewed local evidence. Neither workflow edits trusted records.
 
+For data-only review of lab directories and Actions ZIPs, use the separate
+[offline observation reviewer](../docs/compatibility-review.md). Its JSON,
+Markdown, reproduction requests and dry-run PR previews are not administrator
+evidence. It never edits the bundle or production authorizations. Missing
+provenance, maintenance or reproduction checks remain explicit blockers.
+
 ## Tests and CI
 
 From the repository root, with Bash, ShellCheck, Python 3.11+ and jsonschema

@@ -66,3 +66,14 @@ conservative unknown OpenSSL capability. No package change was authorized.
 The corrected acceptance test preserves unknown as distinct from unsupported.
 Global SNTRUP remediation remains report-only; no new production apply option
 was introduced.
+
+## Arm64 VM feasibility
+
+[Run 52187080256](https://github.com/wed3/pqc-remediate/actions/runs/52187080256)
+checked `97e7d11302f6284854c43112b42010fd44396c4f` on an aarch64 Actions
+runner. KVM was unavailable, and qemu-system-aarch64, qemu-img, xorriso and
+arm64 firmware were absent. No packages were installed and no guest was booted.
+The report ZIP matched API SHA-256
+`f2d27f23d64aab8e0367ce775cdd3f2ea51fca913032130cba51f9c70385bb13`.
+A separate arm64/UEFI harness and an appropriate emulation budget or native KVM
+runner are still required. Native arm64 container results do not fill that gap.
