@@ -6,6 +6,7 @@ import subprocess
 from github import REPO, api
 
 WORKFLOW = ".github/workflows/compatibility-testing.yml"
+REPRODUCTION = ".github/workflows/evidence-reproduction.yml"
 TRUSTED_REF = "main"
 
 
@@ -28,7 +29,7 @@ def check(record, archive, get=api):
         valid = (
             run["repository"]["full_name"] == REPO
             and run["head_repository"]["full_name"] == REPO
-            and run["path"] == WORKFLOW
+            and run["path"] in (WORKFLOW, REPRODUCTION)
             and run["head_branch"] == TRUSTED_REF
             and run["event"] in ("schedule", "workflow_dispatch", "push")
             and run["head_sha"] == record["commit"]
@@ -45,8 +46,13 @@ def check(record, archive, get=api):
             and all(j["conclusion"] == "success" and j["status"] == "completed"
                     and j["run_id"] == int(run_id) and j["head_sha"] == record["commit"]
                     for j in jobs["jobs"])
-            and any(j["name"] == "report" for j in jobs["jobs"])
-            and any(j["name"].startswith("laboratory (") for j in jobs["jobs"])
+            and ((run["path"] == WORKFLOW
+                  and any(j["name"] == "report" for j in jobs["jobs"])
+                  and any(j["name"].startswith("laboratory (") for j in jobs["jobs"]))
+                 or (run["path"] == REPRODUCTION
+                     and re.fullmatch(r"[1-9][0-9]{0,19}", record.get("reproduction_of", ""))
+                     and record["reproduction_of"] != run_id
+                     and any(j["name"] == "reproduce" for j in jobs["jobs"])))
         )
         if not valid:
             missing.append("GitHub repository/workflow/ref/commit/attempt/jobs/archive binding failed")

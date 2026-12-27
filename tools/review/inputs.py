@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import stat
@@ -23,10 +24,17 @@ def unique(pairs):
     return result
 
 
+def finite_float(text):
+    value = float(text)
+    if not math.isfinite(value):
+        raise ValueError("nonfinite JSON number")
+    return value
+
+
 def decode(data):
     if len(data) > MAX_FILE:
         raise ValueError("oversized JSON record")
-    value = json.loads(data, object_pairs_hook=unique,
+    value = json.loads(data, object_pairs_hook=unique, parse_float=finite_float,
                        parse_constant=lambda _: (_ for _ in ()).throw(ValueError("nonfinite JSON")))
     pending = [(value, 0)]
     while pending:
@@ -81,7 +89,7 @@ def collect(root):
             value = decode(data)
             if isinstance(value, dict) and "scenario" in value:
                 records.append(dict(name=name, record=value, archive=archive))
-            elif Path(name).name not in ("summary.json", "discovery.json"):
+            elif Path(name).name not in ("summary.json", "discovery.json", "requests.json", "reproduction.json"):
                 raise ValueError("unrecognized JSON record")
         elif not name.endswith(".md"):
             raise ValueError("unsupported archive member")
@@ -111,6 +119,9 @@ def collect(root):
                 raise ValueError("archive file count exceeded")
             names, expanded = set(), 0
             for info in entries:
+                if info.orig_filename != info.filename or info.compress_type not in (
+                        zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                    raise ValueError("unsafe name or unsupported compression")
                 name = safe_name(info.filename)
                 if name in names:
                     raise ValueError("duplicate archive name")
@@ -136,21 +147,23 @@ def collect(root):
     elif root.is_dir():
         paths = []
         visited = 0
-        for directory, dirs, files in os.walk(root, followlinks=False):
-            for name in sorted(dirs + files):
-                visited += 1
-                if visited > MAX_FILES:
-                    raise ValueError("input entry count exceeded")
-                p = Path(directory) / name
-                safe_name(p.relative_to(root).as_posix())
-                if p.is_symlink():
-                    raise ValueError("symlink input")
-                if not p.is_dir():
-                    paths.append(p)
-                if len(paths) > MAX_FILES:
-                    raise ValueError("input file count exceeded")
-            if len(Path(directory).relative_to(root).parts) > MAX_DEPTH:
-                raise ValueError("input directory depth exceeded")
+        pending = [root]
+        while pending:
+            directory = pending.pop()
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    visited += 1
+                    if visited > MAX_FILES:
+                        raise ValueError("input entry count exceeded")
+                    p = Path(entry.path)
+                    safe_name(p.relative_to(root).as_posix())
+                    if entry.is_symlink():
+                        raise ValueError("symlink input")
+                    if entry.is_dir(follow_symlinks=False):
+                        pending.append(p)
+                    else:
+                        paths.append(p)
+
     else:
         raise ValueError("input must be a directory or ZIP")
     for path in sorted(paths):

@@ -10,7 +10,11 @@ SNTRUP = "sntrup761x25519-sha512@openssh.com"
 MLKEM = "mlkem768x25519-sha256"
 
 
-def experiments(cli, versions, config):
+def experiments(cli, versions, config, identity):
+    if (not __debug__ or Path.cwd() != Path("/opt/pqc")
+            or not re.fullmatch("guest-[0-9a-f]{32}", identity)
+            or Path("/sys/class/dmi/id/product_serial").read_text().strip() != identity):
+        raise RuntimeError("designated disposable guest required")
     before = versions(), config()
     supported = sp.check_output(["ssh", "-Q", "kex"], text=True).splitlines()
     server = sp.check_output(["sshd", "-T"], text=True)

@@ -100,3 +100,30 @@ A copied result with a changed run/time label remains one report; the earliest
 expiry is retained. These are historical results, not new experiments. The
 reviewer recognizes the explicitly recorded v0.1.2 measurement-code digest for
 historical validation; this does not establish provenance or extend lifecycle.
+
+The JSON review includes A/B/C/D defaults, exact changed versions and hashes,
+clock/lifecycle checks and explicit missing verification for original archives,
+signed origin, runtime ownership, service health, continuity, reboot, idempotency
+and recovery. A consistent claim is labelled as a claim. Use `--supersede SHA256`
+only to record an explicit local retirement of a valid exact report. This cannot
+override an invalid record, conflict, expiry or lifecycle block, and never grants
+trust. The original input remains intact. ZIP input supports stored/deflated
+members only; directory traversal and ZIP directory allocation are bounded before
+payload decoding.
+
+The 27 December 2026 policy recheck retained the 27 March 2027 review deadline.
+[Debian Backports](https://backports.debian.org/Instructions/) still gives
+9 August 2026 as the Bookworm update deadline, and the
+[LTS FAQ](https://wiki.debian.org/LTS/FAQ) excludes backports maintenance.
+[Debian releases](https://www.debian.org/releases/) and
+[Ubuntu's release cycle](https://ubuntu.com/about/release-cycle) describe release
+coverage, not proof that every package/build is maintained. No policy dates,
+package exceptions or administrator authorizations were extended.
+
+A reproduction request also binds the complete observed starting package inventory.
+The fresh VM must match it before a transaction is run. Changed image contents or
+supporting packages cause refusal, even when a subset of requested versions still
+matches. Reproduction records bind their source run and a new disposable guest
+identity. The reviewer checks the dedicated reproduction workflow independently,
+and distinguishes a matching separate VM run from a relabelled copy. A matching
+repeat still cannot fill missing original-archive or production recovery evidence.

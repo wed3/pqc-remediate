@@ -6,6 +6,7 @@ from collections import defaultdict
 import datetime as dt
 import hashlib
 import json
+import re
 from pathlib import Path
 import sys
 import time
@@ -23,7 +24,9 @@ import provenance
 
 # Reviewed measurement protocol shipped at v0.1.2; this is not a trust grant.
 HISTORICAL_CODE = {"954c5603a70b29291733debd2065e76aefc38eb3":
-                   "5700188e690d2e04a2b69c849e68936d869f1d9e5b733444636aca228febe515"}
+                   "5700188e690d2e04a2b69c849e68936d869f1d9e5b733444636aca228febe515",
+                   "3901699f317bed45164a033ba2d9cfec80695f2a":
+                   "6eb43b8106a71e4b44753d0e72ac0fb1a88448e9d9b9e3d1dd572578ac9e8a3a"}
 
 CATEGORIES = ("invalid", "expired", "conflicting", "superseded", "lifecycle_blocked",
               "ordinary_maintenance", "already_capable", "configuration_only", "package_gains",
@@ -69,6 +72,22 @@ def inspect(item, now, verify=False, verifier=provenance.check):
         validate(record, record["timestamp"], expected_code_hash=HISTORICAL_CODE.get(record["commit"]))
         if record["timestamp"] > now:
             raise ValueError("future observation")
+        current_lifecycle = lifecycle(record["scenario"], now)
+        result["checks"] = dict(schema="valid", clock="expired" if record["expires"] <= now else "current",
+            lifecycle="supported" if current_lifecycle else "blocked",
+            transaction_versions="internally_consistent", original_archive_hashes="missing",
+            downloaded_archive_hashes="internally_consistent_claims", signed_origin="not_independently_verified",
+            runtime_ownership="internally_consistent_claims" if measured else "unmeasured",
+            service_health="independent_acceptance_missing", negotiation="reported" if measured else "unmeasured",
+            ssh_continuity="reported" if record.get("continuity") is True else "missing",
+            reboot="reported" if record.get("persistent") is True else "missing",
+            idempotency="reported" if record.get("idempotent") is True else "missing",
+            recovery="snapshot_claim_only" if record.get("snapshot_restored") is True else "missing")
+        if measured:
+            result["defaults"] = {p: {k: record.get(k, {}).get(p, {}).get("default") for k in "ABCD"}
+                                  for p in ("ssh", "tls")}
+        result["changes"] = {n: {k: x[k] for k in ("before", "after", "sha256")}
+                             for n, x in record["scenario"]["changes"].items()}
         result.update(transaction=record["scenario"]["transaction"],
                       scenario=record["scenario"]["id"], commit=record["commit"],
                       run=record["workflow"], environment=record["environment"],
@@ -79,7 +98,7 @@ def inspect(item, now, verify=False, verifier=provenance.check):
         result["findings"].extend(missing)
         if record["expires"] <= now:
             result["category"] = "expired"
-        elif not lifecycle(record["scenario"], now) or record["status"] == "blocked_security_lifecycle":
+        elif not current_lifecycle or record["status"] == "blocked_security_lifecycle":
             result["category"] = "lifecycle_blocked"
         elif record.get("synthetic") is True or record.get("fixture") is True:
             result["category"] = "insufficient_evidence"
@@ -127,7 +146,7 @@ def promotion_gaps(record):
     return gaps
 
 
-def review(items, now, verify=False, verifier=provenance.check):
+def review(items, now, verify=False, verifier=provenance.check, *, superseded=()):
     rows, records, measurements = {}, {}, {}
     for item in items:
         key = digest(item["record"])
@@ -171,6 +190,11 @@ def review(items, now, verify=False, verifier=provenance.check):
                 row["findings"].append("contradictory outcomes across reports of the same experiment")
     # No newer timestamp silently supersedes a contradictory measurement. An
     # explicit trusted review is required to retire a record.
+    for key in superseded:
+        if key not in rows or rows[key]["category"] in ("invalid", "conflicting", "expired", "lifecycle_blocked"):
+            raise ValueError("retirement requires an exact valid nonblocked report digest")
+        rows[key]["category"] = "superseded"
+        rows[key]["findings"].append("explicit local review retirement; no trust or expiry extension")
     promising = [r for r in rows.values() if r["category"] in ("package_gains", "hybrid_transitions")]
     for row in promising:
         record = records[row["id"]]
@@ -189,8 +213,17 @@ def review(items, now, verify=False, verifier=provenance.check):
                 # from a freshly provisioned independent experiment.
                 peers.append(other["id"])
         row["matching_separate_runs"] = sorted(peers)
-        row["independent_corroboration"] = False
-        row["findings"].append("fresh independent reproduction not established")
+        independent = [key for key in peers if (
+            records[key].get("reproduction_of") == record["workflow"]
+            and records[key].get("experiment") != record.get("experiment")
+            and all(isinstance(records[k].get("experiment"), str)
+                    and re.fullmatch("guest-[0-9a-f]{32}", records[k]["experiment"])
+                    for k in (key, row["id"]))
+            and records[key]["image"] == record["image"]
+            and records[key]["code_hash"] == record["code_hash"])]
+        row["independent_corroboration"] = bool(independent)
+        row["findings"].append("matching independent VM run observed" if independent
+                               else "fresh independent reproduction not established")
         row["finding"] = row["category"]
         row["category"] = "awaiting_reproduction"
     result = sorted(rows.values(), key=lambda r: r["id"])
@@ -198,6 +231,7 @@ def review(items, now, verify=False, verifier=provenance.check):
     return dict(schema=1, reviewed_at=now, policy_deadline=POLICY["review_until"],
                 bookworm_backports="suspended", input_observations=len(items),
                 unique_observations=len(result), duplicates=len(items) - len(result), counts=counts,
+                finding_counts={key: sum(r.get("finding", r["category"]) == key for r in result) for key in CATEGORIES},
                 proposals=0, production_authorized=False, observations=result)
 
 
@@ -222,6 +256,8 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--now", type=int, default=None, help="fixed Unix review time for offline replay")
     parser.add_argument("--verify-github", action="store_true", help="read independent metadata using gh")
+    parser.add_argument("--supersede", action="append", default=[], metavar="SHA256",
+                        help="explicitly retire an exact report; never overrides blockers")
     args = parser.parse_args()
     try:
         if any(p.is_symlink() for p in (args.output.absolute(), *args.output.absolute().parents)):
@@ -230,7 +266,7 @@ def main():
         if source == target or source in target.parents or target in source.parents:
             raise ValueError("input/output overlap")
         report = review(collect(args.input), args.now if args.now is not None else int(time.time()),
-                        args.verify_github)
+                        args.verify_github, superseded=args.supersede)
         args.output.mkdir(parents=True, exist_ok=True)
         for name, content in (("review.json", json.dumps(report, sort_keys=True, indent=2) + "\n"),
                               ("review.md", markdown(report))):

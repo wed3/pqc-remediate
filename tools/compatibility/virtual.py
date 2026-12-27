@@ -74,6 +74,8 @@ def virtual(s, args):
         )
         remote("systemctl enable --now nginx ssh")
         baseline = read("print(json.dumps(state()))")
+        if getattr(args, "expected_before", None):
+            require(baseline == args.expected_before, "fresh VM starting inventory differs; no transaction run")
         g.halt()
 
         def overlay(name):

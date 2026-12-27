@@ -152,6 +152,12 @@ def exercise(g, args, distro, report, out):
     assert re.fullmatch("[a-f0-9]{40}", commit) and runid.isdecimal()
     tree = run("git", "archive", commit, "linux", cwd=ROOT, stdout=sp.PIPE).stdout
     g.remote("sudo mkdir /opt/pqc && sudo tar xf - -C /opt/pqc", input=tree)
+    # Record the official image before installing instruments or services.
+    g.remote("cd /opt/pqc && sudo ./linux/pqc-check.sh --json /opt/pqc/pre-provision.json --exit-zero",
+             stdout=sp.DEVNULL, timeout=180)
+    untouched = json.loads(g.remote("sudo cat /opt/pqc/pre-provision.json", stdout=sp.PIPE).stdout)
+    report["official_image_audit"] = dict(summary=untouched["summary"], mode=untouched["mode"],
+                                         production_authorized=False)
     report.update(commit=commit, workflow=runid, scenario=args.scenario,
                   package_recovery="SKIPPED", failure_recovery="SKIPPED", rollback="SKIPPED")
 

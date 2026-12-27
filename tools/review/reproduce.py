@@ -59,9 +59,12 @@ def main():
                             "--output", str(discovery)], check=True, timeout=600, env=environment)
             scenario = match(request, generate(load(discovery), request["baseline"], dt.date.today()))
             destination = args.output / f"vm-{i}"
+            expected = args.output / f"expected-before-{i}.json"
+            expected.write_text(json.dumps(request["before"], sort_keys=True))
+            environment["PQC_REPRO_SOURCE_RUN"] = args.source_run
             subprocess.run([sys.executable, "-B", str(ROOT / "tools/compatibility/execute.py"),
                             "--report", str(discovery), "--baseline", request["baseline"],
-                            "--scenario-id", scenario["id"], "--vm", "--output", str(destination)],
+                            "--scenario-id", scenario["id"], "--vm", "--expected-before", str(expected), "--output", str(destination)],
                            check=True, timeout=5400, env=environment)
             result["status"] = "measured_untrusted"
         results.append(result)

@@ -9,7 +9,7 @@ import re
 
 from github import api, read
 from inputs import MAX_TOTAL
-from provenance import REPO, WORKFLOW
+from provenance import REPO, WORKFLOW, REPRODUCTION
 
 
 def acquire(run_id, output, get=api, download=read):
@@ -17,14 +17,15 @@ def acquire(run_id, output, get=api, download=read):
         raise ValueError("invalid run ID")
     run = get(f"actions/runs/{run_id}")
     if (run["repository"]["full_name"] != REPO or run["head_repository"]["full_name"] != REPO
-            or run["path"] != WORKFLOW or run["status"] != "completed"
+            or run["path"] not in (WORKFLOW, REPRODUCTION) or run["status"] != "completed"
             or run["conclusion"] != "success"):
         raise ValueError("not a successful compatibility run in the expected repository")
     listing = get(f"actions/runs/{run_id}/artifacts?per_page=100")
     if not 0 < listing["total_count"] == len(listing["artifacts"]) <= 32:
         raise ValueError("artifact listing incomplete or excessive")
     selected = [a for a in listing["artifacts"] if re.fullmatch(
-        r"lab-(bookworm|trixie|jammy|noble|resolute)-(amd64|arm64)", a["name"])]
+        r"lab-(bookworm|trixie|jammy|noble|resolute)-(amd64|arm64)", a["name"])
+        or run["path"] == REPRODUCTION and a["name"] == "independent-reproduction"]
     if not selected or len({a["name"] for a in selected}) != len(selected):
         raise ValueError("missing or duplicate lab archives")
     if (any(a["expired"] or not 0 < a["size_in_bytes"] <= MAX_TOTAL for a in selected)

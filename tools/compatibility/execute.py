@@ -104,10 +104,18 @@ def main():
     parser.add_argument("--output", type=Path, default=Path("observations"))
     parser.add_argument("--incremental", type=Path)
     parser.add_argument("--vm", action="store_true")
+    parser.add_argument("--expected-before", type=Path, help="require exact fresh VM inventory before changes")
     parser.add_argument(
         "--allow-empty", action="store_true", help="Matrix shard may not contain the selected ID"
     )
     args = parser.parse_args()
+    if args.expected_before:
+        require(args.vm, "exact starting inventory requires VM mode")
+        from generate_scenarios import load
+        args.expected_before = load(args.expected_before)
+        require(isinstance(args.expected_before, dict) and args.expected_before
+                and all(isinstance(k, str) and isinstance(v, str) for k, v in args.expected_before.items()),
+                "invalid expected inventory")
     scenarios = select(args)
     require(scenarios or args.allow_empty, "unknown scenario")
     commit = call("git", "rev-parse", "HEAD", stdout=sp.PIPE).stdout.strip()

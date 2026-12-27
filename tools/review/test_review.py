@@ -140,7 +140,7 @@ class Review(unittest.TestCase):
             decode(b'{"x":1,"x":2}')
 
     def test_nonfinite_and_depth(self):
-        for data in (b'{"x":NaN}', b'['*40+b'0'+b']'*40):
+        for data in (b'{"x":NaN}', b'{"x":1e999}', b'['*40+b'0'+b']'*40):
             with self.assertRaises(ValueError):
                 decode(data)
 
@@ -248,7 +248,7 @@ class Budgets(unittest.TestCase):
 class Historical(unittest.TestCase):
     def test_retained_measurement_digest_is_explicit_and_not_authority(self):
         from review import HISTORICAL_CODE
-        self.assertEqual(len(HISTORICAL_CODE), 1)
+        self.assertGreaterEqual(len(HISTORICAL_CODE), 1)
         self.assertIn("954c5603a70b29291733debd2065e76aefc38eb3", HISTORICAL_CODE)
 
     def test_conflicting_separate_runs(self):
@@ -285,3 +285,53 @@ class Labels(unittest.TestCase):
         s.update(distro="debian12", release="bookworm")
         s["changes"]["openssl"]["sources"][0]["suite"] = "bookworm-backports"
         self.assertFalse(lifecycle(s, NOW))
+
+class Compression(unittest.TestCase):
+    def test_lzma_archive_is_rejected_before_decompression(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "lzma.zip"
+            with zipfile.ZipFile(path, "w", zipfile.ZIP_LZMA) as z:
+                z.writestr("summary.md", "small but unsupported compression")
+            with self.assertRaises(ValueError):
+                collect(path)
+
+class Retirement(unittest.TestCase):
+    def test_explicit_retirement_cannot_promote_or_override_expiry(self):
+        from review import digest
+        fixture = test_lab.Records()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        item = dict(name="r", record=fixture.r, archive=None)
+        key = digest(fixture.r)
+        report = review([item], NOW, superseded=[key])
+        self.assertEqual(report["observations"][0]["category"], "superseded")
+        self.assertEqual(report["proposals"], 0)
+        with self.assertRaises(ValueError):
+            review([item], fixture.r["expires"], superseded=[key])
+        with self.assertRaises(ValueError):
+            review([item], NOW, superseded=["0"*64])
+
+class IndependentRuns(unittest.TestCase):
+    def test_fresh_matching_vm_reproduction_is_distinct_but_not_production_authority(self):
+        fixture = test_lab.Records()
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        source = fixture.r
+        for key in "BC":
+            source[key]["ssh"] = sample(M, X)
+        source["outcomes"] = outcomes(source)
+        source.update(workflow="123", environment="kvm", continuity=True, persistent=True,
+                      idempotent=True, snapshot_restored=True, experiment="guest-"+"1"*32,
+                      profile={}, boot="first", reboot=dict(source["C"], state=source["after"],
+                      boot="second", profile={}, services={}))
+        repeat = copy.deepcopy(source)
+        repeat.update(workflow="456", reproduction_of="123", experiment="guest-"+"2"*32)
+        items = [dict(name="source", record=source, archive=None),
+                 dict(name="repeat", record=repeat, archive=None)]
+        report = review(items, NOW, True, lambda *a: [])
+        self.assertTrue(any(r.get("independent_corroboration") for r in report["observations"]))
+        self.assertEqual(report["proposals"], 0)
+        self.assertFalse(report["production_authorized"])
+        repeat["experiment"] = source["experiment"]
+        report = review(items, NOW, True, lambda *a: [])
+        self.assertFalse(any(r.get("independent_corroboration") for r in report["observations"]))

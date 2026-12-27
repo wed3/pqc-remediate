@@ -279,7 +279,40 @@ def stale_library():
     health()
 
 
+def drift_controls():
+    """Read-only CLI behavior on a hardened, drifted and stopped-service guest."""
+    policy = Path("/etc/ssh/ssh_config.d/01-lab-administrator.conf")
+    drift = Path("/etc/nginx/conf.d/01-lab-drift.conf")
+    assert not policy.exists() and not drift.exists()
+    initial = versions(), config(), hashes(backups)
+    try:
+        policy.write_text("Host *\n    KexAlgorithms curve25519-sha256\n")
+        drift.write_text("ssl_session_tickets off;\n")
+        cmd("nginx", "-t")
+        cmd("systemctl", "restart", "nginx")
+        hardened = versions(), config(), hashes(backups)
+        observed = invoke("hardened_audit")
+        assert hardened == (versions(), config(), hashes(backups))
+        assert ssh()[0] == "curve25519-sha256"
+        cmd("systemctl", "stop", "nginx")
+        stopped = invoke("stopped_nginx_audit")
+        assert hardened == (versions(), config(), hashes(backups))
+        assert ssh()[0] == "curve25519-sha256"
+        data["drift_controls"] = dict(administrator_policy_preserved=True,
+            configuration_drift_preserved=True, installed_service_stopped="nginx",
+            hardened_status=observed["migration_status"], stopped_status=stopped["migration_status"],
+            limitation="audit controls only; stopped is distinct from uninstalled")
+    finally:
+        policy.unlink(missing_ok=True)
+        drift.unlink(missing_ok=True)
+        cmd("systemctl", "start", "nginx")
+        cmd("systemctl", "reload", "nginx")
+    assert initial == (versions(), config(), hashes(backups))
+    health()
+
+
 def faults():
+    drift_controls()
     before = versions(), config(), hashes(backups)
     assert invoke("unprivileged", user=True)["exit_code"] == 3
     if distro == "debian12":
@@ -340,7 +373,7 @@ def acceptance():
     before = versions()
     if distro == "ubuntu2204":
         from jammy import experiments
-        data["jammy_configuration"] = experiments(cli, versions, config)
+        data["jammy_configuration"] = experiments(cli, versions, config, identity)
     assert before == data["original_versions"]
     dry = sp.run([cli, "--upgrade", "--dry-run"], timeout=450)
     data["dry_run"] = dry.returncode

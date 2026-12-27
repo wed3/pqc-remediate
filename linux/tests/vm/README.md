@@ -127,3 +127,11 @@ cannot prove arbitrary per-host administrator policy or scoped confirmation.
 Set `PQC_VM_STATE` to a dedicated empty workspace directory to keep new lab state
 separate from previous runs. Never point it at an existing VM directory. The
 harness still only removes owner-marked disposable guest directories.
+
+Full guest acceptance also records a production audit before service provisioning,
+then checks a restrictive administrator SSH preference, configuration drift and a
+stopped nginx service using read-only CLI invocations. It restores those temporary
+guest controls before the existing apply/reboot/rollback sequence. A stopped
+installed service is reported separately from a service absent in the original
+cloud image. These cases do not establish safe automatic remediation of arbitrary
+hardened hosts.

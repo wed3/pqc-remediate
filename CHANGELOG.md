@@ -4,6 +4,10 @@
 
 * Added bounded offline [observation review](docs/compatibility-review.md),
   four-state reclassification, explicit provenance gaps and adversarial tests.
+* Added read-only review automation, dry-run PR previews and exact-transaction
+  disposable VM reproduction requests. No production evidence is generated.
+* Added Ubuntu 22.04 guest controls and [cross-version SSH/TLS measurements](docs/compatibility-results.md),
+  including independent TLS clients and optional Apache, HAProxy and Caddy labs.
 
 * Added [isolated APT compatibility testing](docs/compatibility-testing.md)
   for package changes and SSH and TLS configuration controls.

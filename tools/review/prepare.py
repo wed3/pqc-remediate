@@ -28,7 +28,7 @@ def prepare(items, report):
         request = dict(transaction=s["transaction"], distro=s["distro"], arch=s["arch"],
                        baseline=s["baseline"], source_commit=record["commit"],
                        source_run=record["workflow"], expires=record["expires"],
-                       changes=s["changes"], stock=s["stock"], production_authorized=False)
+                       changes=s["changes"], stock=s["stock"], before=record["before"], production_authorized=False)
         key = digest([s["transaction"], s["arch"], s["baseline"]])
         requests.setdefault(key, request)
     chosen = sorted(requests.items())[:MAX_REQUESTS]

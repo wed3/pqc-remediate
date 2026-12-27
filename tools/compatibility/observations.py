@@ -160,6 +160,8 @@ def finalize(s, r, commit, host, now):
             ),
         ],
     )
+    if os.getenv("PQC_REPRO_SOURCE_RUN"):
+        r["reproduction_of"] = os.environ["PQC_REPRO_SOURCE_RUN"]
     if r["status"] in ("measured", "control"):
         r["outcomes"] = outcomes(r)
         if "strict" in r:
