@@ -106,6 +106,21 @@ class Preference(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 ssh.deploy(p, path)
 
+    def test_existing_file_permissions(self):
+        p = self.plan()
+        self.out.write_text(p['content'])
+        self.out.chmod(0o666)
+        with self.assertRaises(ValueError):
+            ssh.deploy(p, self.out)
+
+    def test_output_directory_permissions(self):
+        self.root.chmod(0o777)
+        try:
+            with self.assertRaises(ValueError):
+                ssh.deploy(self.plan(), self.out)
+        finally:
+            self.root.chmod(0o700)
+
     def test_existing_output_preserved(self):
         self.out.write_text('personal data')
         with self.assertRaises(ValueError):

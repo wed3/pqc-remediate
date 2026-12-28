@@ -159,8 +159,14 @@ def deploy(result, output):
             or output.name == 'config' or output.suffix == '.conf'
             or any(str(output).startswith(p) for p in ('/etc/', '/usr/', '/var/', '/proc/', '/sys/'))):
         raise ValueError('choose a separate user file outside automatic include paths, without .conf suffix')
+    parent_info = output.parent.stat()
+    if parent_info.st_uid != os.geteuid() or parent_info.st_mode & 0o022:
+        raise ValueError('output directory must be owned and writable only by this user')
     content = result['content'].encode('utf-8')
     if output.exists():
+        existing = output.lstat()
+        if existing.st_uid != os.geteuid() or stat.S_IMODE(existing.st_mode) != 0o600:
+            raise ValueError('existing managed file must be owned and mode 0600')
         if read_regular(output) == content:
             return 'unchanged'
         raise ValueError('existing output differs; it is never overwritten')
