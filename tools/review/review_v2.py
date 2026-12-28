@@ -66,8 +66,12 @@ def review(record, objects, now, signers=()):
         policy = json.loads((ROOT / 'compatibility/distributions.json').read_text())
         chain = origin.verify(store, policy, signers, now)
         result['checks']['package_origin'] = chain
-        if not chain['current_eligible']:
+        if any(not a['current_metadata'] for a in chain['archives']):
+            result['state'] = 'expired_evidence'
+            result['gaps'].append('retained repository metadata is not current for a new installation')
+        elif any(not a['lifecycle_eligible'] for a in chain['archives']):
             result['state'] = 'blocked_security_lifecycle'
+            result['gaps'].append('current security maintenance is not established')
         # No readiness inference from self-reported measurement or acceptance JSON.
         return result
     except (ValueError, KeyError, TypeError, OSError, UnicodeError,

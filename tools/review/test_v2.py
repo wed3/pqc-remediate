@@ -73,6 +73,14 @@ class Protocol(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.record, self.put = fixture(self.root)
 
+    def test_origin_expiration_is_separate_from_maintenance(self):
+        chain = dict(archives=[dict(current_metadata=False, lifecycle_eligible=True)], current_eligible=False)
+        with patch('review_v2.origin.verify', return_value=chain):
+            self.assertEqual(review(self.record, self.root, NOW, ['A'*40])['state'], 'expired_evidence')
+        chain['archives'][0].update(current_metadata=True, lifecycle_eligible=False)
+        with patch('review_v2.origin.verify', return_value=chain):
+            self.assertEqual(review(self.record, self.root, NOW, ['A'*40])['state'], 'blocked_security_lifecycle')
+
     def test_review_remains_incomplete(self):
         report = review(self.record, self.root, NOW)
         self.assertEqual(report['state'], 'incomplete_evidence')

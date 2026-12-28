@@ -8,7 +8,7 @@ import unittest
 from test_v2 import fixture, NOW
 from v2.measurements import COMMANDS, four_states
 from v2.protocol import Objects
-from v2.collect import Recorder
+from v2.collect import Recorder, distribution_identity
 from unittest.mock import patch
 
 C, M, X = 'curve25519-sha256', 'mlkem768x25519-sha256', 'X25519'
@@ -77,6 +77,18 @@ class Measurements(unittest.TestCase):
         data = self.store().json(self.record['states'][phase])
         callback(data)
         self.record['states'][phase] = self.put(data)
+
+    def test_collector_rejects_unsupported_distribution_before_dpkg(self):
+        with patch('v2.collect.platform.freedesktop_os_release', return_value={'ID': 'unsupported'}), \
+             patch('v2.collect.subprocess.check_output') as command:
+            with self.assertRaises(RuntimeError):
+                distribution_identity()
+            command.assert_not_called()
+
+    def test_collector_distribution_identity(self):
+        with patch('v2.collect.platform.freedesktop_os_release', return_value={'ID': 'ubuntu', 'VERSION_CODENAME': 'jammy'}), \
+             patch('v2.collect.subprocess.check_output', return_value='amd64\n'):
+            self.assertEqual(distribution_identity(), ('ubuntu', 'jammy', 'amd64'))
 
     def test_collector_refuses_host(self):
         with patch('v2.collect.subprocess.run') as run:

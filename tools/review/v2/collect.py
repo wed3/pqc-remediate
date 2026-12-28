@@ -8,7 +8,7 @@ independent interoperability proof remains explicitly unmeasured in this control
 import argparse
 import hashlib
 import json
-import os
+import platform
 from pathlib import Path
 import re
 import subprocess
@@ -118,10 +118,20 @@ class Recorder:
                      forced={a: tls(a) for a in ('X25519', 'X25519MLKEM768')})))
 
 
+def distribution_identity():
+    info = platform.freedesktop_os_release()
+    policy = json.loads((ROOT / 'compatibility/distributions.json').read_text())
+    if info.get('VERSION_CODENAME') not in policy['vendors'].get(info.get('ID'), {}).get('releases', {}):
+        raise RuntimeError('unsupported guest distribution')
+    arch = subprocess.check_output(['dpkg', '--print-architecture'], text=True, timeout=10).strip()
+    if arch not in policy['architectures']:
+        raise RuntimeError('unsupported guest architecture')
+    return info['ID'], info['VERSION_CODENAME'], arch
+
+
 def collect(args):
     recorder = Recorder(args.experiment)
-    osinfo = os.freedesktop_os_release()
-    architecture = subprocess.check_output(['dpkg', '--print-architecture'], text=True, timeout=10).strip()
+    distro, release, architecture = distribution_identity()
     _, before = recorder.inventory()
     config = recorder.configuration()
     states = {s: recorder.state(s) for s in 'ABCD'}
@@ -136,7 +146,7 @@ def collect(args):
                       job=args.job, experiment=args.experiment, measurement_code=args.code,
                       policy=digest(policy), started=recorder.started, completed=int(time.time()),
                       expires=recorder.started+30*86400),
-        environment=dict(distro=osinfo['ID'], release=osinfo['VERSION_CODENAME'], architecture=architecture,
+        environment=dict(distro=distro, release=release, architecture=architecture,
                          image=dict(source=args.image_source, sha256=args.image_sha256), baseline='cloud',
                          execution=args.execution, inventory=before,
                          services={n: v for n, v in before.items() if n.split(':')[0] in ('openssh-client', 'openssh-server', 'openssl', 'nginx')},
