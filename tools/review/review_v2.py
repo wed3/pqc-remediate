@@ -27,6 +27,7 @@ GAPS = (
     'administrator policy, health, continuity, reboot, repeat and rollback acceptance',
     'independent authenticated cross-version SSH and verified TLS interoperability',
     'independent reproduction in a separate guest and separate workflow execution',
+    'complete unchanged-runtime and provisioning archive proof',
 )
 
 

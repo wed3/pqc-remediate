@@ -93,6 +93,7 @@ class Protocol(unittest.TestCase):
         self.assertEqual(result['checks']['content_provenance'], 'verified_artifact_source')
         self.assertNotIn(GAPS[0], result['gaps'])
         self.assertIn(GAPS[4], result['gaps'])
+        self.assertIn('complete unchanged-runtime and provisioning archive proof', result['gaps'])
         self.assertFalse(result['production_authorized'])
         self.assertEqual(result['state'], 'incomplete_evidence')
 

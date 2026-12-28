@@ -75,6 +75,8 @@ still blocks verification. Replaying the retained raw archive with this correcti
 recomputed all four states: SSH already capable and TLS ordinary maintenance.
 The record remains `incomplete_evidence`, with zero proposals and authorizations.
 Operational acceptance and production provenance are not inferred from this result.
+Complete archive proof for unchanged runtime libraries and provisioning is also
+still missing; declared transaction archive checks do not substitute for it.
 
 Development refs remain untrusted for production provenance. The structural
 reproduction tests use synthetic fixtures and verify exact bindings, copies,

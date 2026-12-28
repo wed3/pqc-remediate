@@ -171,7 +171,10 @@ Synthetic fixtures never authorize production preparation.
 
 ## Remaining implementation limits
 
-There is no automatic approval or evidence writer. Privileged independent resolver execution and collection for candidate transactions,
+There is no automatic approval or evidence writer. Archive verification currently
+covers declared changed-package baseline and candidate archives; complete
+unchanged-runtime and guest-provisioning archive proof is still missing and is
+an explicit review blocker. Privileged independent resolver execution and collection for candidate transactions,
 production CLI package acceptance and recovery receipts, independent endpoint
 qualification, targeted v2 reproduction execution and a fully verified proposed
 production record are still missing. Readiness remains blocked by those specific
