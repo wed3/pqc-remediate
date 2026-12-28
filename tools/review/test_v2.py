@@ -423,6 +423,38 @@ class SignedOrigin(unittest.TestCase):
         with self.assertRaises(ValueError):
             signed_release(self.inrelease.read_bytes(), self.keyring, ['A'*40])
 
+    def test_signature_cannot_authenticate_a_time_before_it_was_created(self):
+        with self.assertRaises(ValueError):
+            signed_release(self.inrelease.read_bytes(), self.keyring, [self.fingerprint], 1)
+
+    def test_real_signed_complete_provisioning_chain(self):
+        from test_v2_provisioning import provisioned
+        from v2.origin import verify
+        import subprocess
+        import time
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            counter = 0
+            def sign(data):
+                nonlocal counter
+                counter += 1
+                source = root/('Release'+str(counter))
+                output = root/('InRelease'+str(counter))
+                source.write_bytes(data)
+                subprocess.run(['gpg', '--batch', '--homedir', str(self.home), '--armor',
+                    '--output', str(output), '--clearsign', str(source)], check=True,
+                    capture_output=True, timeout=15)
+                return output.read_bytes()
+            epoch = int(time.time())+120
+            record, _, _, _ = provisioned(root, epoch=epoch, signer=sign,
+                snapshot_epoch=epoch, historical_expires=epoch-30)
+            policy = copy.deepcopy(POLICY)
+            policy['vendors']['ubuntu']['keyring'] = str(self.keyring)
+            record['identity']['policy'] = digest(policy)
+            result = verify(Objects(root, record), policy, [self.fingerprint], epoch)
+            self.assertTrue(result['current_eligible'])
+            self.assertEqual(len(result['provisioning']['archives']), len(record['transaction']['before']))
+
     def test_modified_signed_metadata(self):
         import subprocess
         modified = self.inrelease.read_bytes().replace(b'Origin: Synthetic', b'Origin: Modified')

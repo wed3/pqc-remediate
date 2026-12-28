@@ -172,8 +172,9 @@ Synthetic fixtures never authorize production preparation.
 ## Remaining implementation limits
 
 There is no automatic approval or evidence writer. Archive verification currently
-covers declared changed-package baseline and candidate archives; complete
-unchanged-runtime and guest-provisioning archive proof is still missing and is
+covers declared changed-package baseline and candidate archives and optionally
+full provisioning archives as described below. Real measured artifacts still
+lack complete unchanged-runtime and guest-provisioning archive proof; this stays
 an explicit review blocker. Privileged independent resolver execution and collection for candidate transactions,
 production CLI package acceptance and recovery receipts, independent endpoint
 qualification, targeted v2 reproduction execution and a fully verified proposed
@@ -184,9 +185,27 @@ the complete production positive path. No genuine qualifying transaction or
 production authorization is established by these changes.
 
 Retained-origin verification currently requires baseline and candidate archives
-to be present in the retained authenticated indexes and accepts one snapshot per
-suite. It does not yet support expired baseline metadata with a separately bound
-historical provisioning time. Expired metadata cannot authorize new installations.
+to be present in retained authenticated indexes. The optional
+`environment.provisioning` object adds complete starting-inventory archive
+coverage. It names the guest, image, provisioning interval, raw complete inventory
+command and one archive descriptor per installed package. Its interval must be
+inside the workflow observation and precede the state measurements. Changed
+baseline archives must match those retained at provisioning exactly. A missing
+package, filtered inventory, substituted image or undeclared object fails closed.
+
+With this object, a separate historical and current snapshot of each suite may
+coexist; duplicate suites within either phase remain invalid. Historical metadata
+must have been valid at the measured provisioning time, and the signature must
+already have existed. Candidate metadata must be valid at candidate measurement
+and current review. Expired baseline metadata does not authorize a candidate
+installation. Current lifecycle eligibility is checked separately for candidates
+and unchanged packages. This does not prove the build time of packages already
+inside an image or accept an arbitrary historical timestamp for them. Official
+image/provisioning attestation remains a separate blocker.
+
+The control collector does not yet retain this complete archive set. Existing
+artifacts therefore still lack this proof. The current 256-object/256-MiB bundle
+limits stay enforced; larger inventories cannot qualify by omitting archives.
 The signing test generates an ephemeral synthetic key in CI; it is skipped only
 when the local sandbox cannot start gpg-agent and is mandatory in CI.
 

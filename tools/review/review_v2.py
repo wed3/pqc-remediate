@@ -88,10 +88,13 @@ def review(record, objects, now, signers=()):
             return result
         chain = origin.verify(store, policy, signers, now)
         result['checks']['package_origin'] = chain
-        if any(not a['current_metadata'] for a in chain['archives']):
+        candidates = [a for a in chain['archives'] if a.get('phase', 'candidate') == 'candidate']
+        if any(not a['current_metadata'] for a in candidates):
             result['state'] = 'expired_evidence'
             result['gaps'].append('retained repository metadata is not current for a new installation')
-        elif any(not a['lifecycle_eligible'] for a in chain['archives']):
+        elif (any(not a['lifecycle_eligible'] for a in candidates)
+              or chain.get('provisioning') is not None
+              and not chain['provisioning']['unchanged_runtime_eligible']):
             result['state'] = 'blocked_security_lifecycle'
             result['gaps'].append('current security maintenance is not established')
         # No readiness inference from self-reported measurement or acceptance JSON.
@@ -117,6 +120,8 @@ def record_provenance(result, missing):
         discharged.add(GAPS[3])
     if isinstance(result['checks'].get('resolver_and_actual_transaction'), dict):
         discharged.add(GAPS[2])
+    if result['checks'].get('package_origin', {}).get('provisioning') is not None:
+        discharged.add(GAPS[8])
     result['gaps'] = [gap for gap in result['gaps'] if gap not in discharged]
     # Artifact authenticity is not operational acceptance or production approval.
 

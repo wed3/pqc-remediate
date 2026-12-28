@@ -78,6 +78,8 @@ def validate(record):
     refs = [env['configuration'], *record['states'].values(),
             *record['acceptance'].values(), *record['repositories'],
             *(tx[k] for k in ('resolver', 'actual', 'runtime'))]
+    if 'provisioning' in env:
+        refs.append(env['provisioning'])
     for archive in archives + baseline:
         refs.extend(archive[k] for k in ('sha256', 'index', 'repository'))
     if not set(refs) <= record['artifacts'].keys():

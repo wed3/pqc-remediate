@@ -50,6 +50,8 @@ def command(objects, key, operation, success=True):
 
 def inventory(objects, key):
     item = command(objects, key, 'inventory')
+    if item['argv'] != list(COMMANDS['inventory']):
+        raise ValueError('inventory command must enumerate the complete installed set')
     result = {}
     for row in item['stdout'].splitlines():
         fields = row.split('\t')

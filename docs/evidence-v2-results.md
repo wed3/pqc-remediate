@@ -76,7 +76,11 @@ recomputed all four states: SSH already capable and TLS ordinary maintenance.
 The record remains `incomplete_evidence`, with zero proposals and authorizations.
 Operational acceptance and production provenance are not inferred from this result.
 Complete archive proof for unchanged runtime libraries and provisioning is also
-still missing; declared transaction archive checks do not substitute for it.
+still missing from the measured artifacts; declared transaction archive checks
+do not substitute for it. The reviewer now supports a separate complete
+provisioning archive object and checks historical validity at its bound guest
+measurement time. Synthetic regressions exercise this verifier; the real control
+collector has not supplied this object and no measured result gains eligibility.
 
 Development refs remain untrusted for production provenance. The structural
 reproduction tests use synthetic fixtures and verify exact bindings, copies,
