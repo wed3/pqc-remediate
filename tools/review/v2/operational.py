@@ -135,14 +135,24 @@ def verify_lifecycle(objects):
         paths.append(fields[0])
     if set(paths) != set(config):
         raise ValueError('duplicated or missing repeat file identity')
-    rollback = proof('rollback',{'command','report','configuration','inventory','health','ssh','tls'})
-    raw = command(objects,rollback['command'],'production_cli')
-    report = objects.json(rollback['report'])
+    rollback = proof('rollback',{'command','configuration','inventory','health','ssh','tls'})
+    raw = command(objects,rollback['command'],'production_cli',success=False)
+    unchanged_configuration = (record['environment']['configuration'] == objects.json(record['states']['C'])['configuration'])
+    restored = raw['exit'] == 0 and re.search(r'(?m)^rolled back [0-9]{8}-[0-9]{6}:',raw['stdout'])
+    no_change = (unchanged_configuration and raw['exit'] == 3
+                 and raw['stderr'] == 'error: no run to roll back in /var/backups/pqc-check\n')
     if (raw['argv'] != ['./linux/pqc-check.sh','--rollback','--json','/opt/pqc/candidate-run/rollback.json']
-            or report.get('exit_code') != 0 or rollback['configuration'] != record['environment']['configuration']
+            or not (restored or no_change) or rollback['configuration'] != record['environment']['configuration']
             or inventory(objects,rollback['inventory']) != tx['after']
             or raw['started'] < command(objects,reboot['after'],'operational')['completed']):
         raise ValueError('configuration rollback did not preserve packages and restore original config')
+    original_config=objects.json(record['environment']['configuration'])
+    candidate_config=objects.json(objects.json(record['states']['C'])['configuration'])
+    changed={path for path in original_config.keys()|candidate_config.keys()
+             if original_config.get(path)!=candidate_config.get(path)}
+    if (any(path.startswith('/etc/ssh/sshd_config') for path in changed) and 'sshd reloaded\n' not in raw['stdout']
+            or any(path.startswith('/etc/nginx/') for path in changed) and 'nginx reloaded\n' not in raw['stdout']):
+        raise ValueError('changed service configuration was not reloaded during rollback')
     verify_health(objects,rollback['health'])
     fresh(rollback,'B')
     snapshot = proof('snapshot',{'disk','inventory','configuration','image'})
@@ -173,5 +183,6 @@ def verify_lifecycle(objects):
     verify_health(objects,acceptance['pre_health'])
     verify_health(objects,acceptance['post_health'])
     verify_recovery(objects)
-    return dict(continuity='observed',reboot='observed',repeat='stable',rollback='configuration_only',
+    return dict(continuity='observed',reboot='observed',repeat='stable',
+                rollback='no_configuration_delta' if no_change else 'configuration_only',
                 recovery='observed',snapshot='baseline_restored',administrator_policy='preserved')

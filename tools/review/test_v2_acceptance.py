@@ -48,7 +48,7 @@ def cli_receipts(record,put,epoch=NOW):
         before=before,after=after,installed_transaction=actual,scope='system',apply_exit=0,repeat_exit=0,
         pre_health=health,post_health=health,package_fault=command('operational',HOOK_TEXT,['cat',str(HOOK)]),
         hook_removed=command('operational','',['test','!','-e',str(HOOK)]),recovery=record['acceptance']['recovery'],
-        repeat=record['acceptance']['repeat'])
+        repeat=record['acceptance']['repeat'],state_a=record['states']['A'],state_c=record['states']['C'])
     record['acceptance']['cli'] = put(item)
     return item
 

@@ -37,15 +37,15 @@ def validate_request(request):
     module.validate(canonical(request['lab_records']).decode('ascii'))
 
 
-def invoke(recorder, label, apply=False, answer='NO', rollback=False):
+def invoke(recorder, label, apply=False, answer='NO'):
     guard(recorder.experiment,privileged=True)
-    if label not in {'initial-refusal','plan','decline','package-failure','apply','repeat','rollback'}:
+    if label not in {'initial-refusal','plan','decline','package-failure','apply','repeat','administrator-policy'}:
         raise ValueError('fixed guest CLI receipt label required')
     before_key, _ = recorder.inventory()
     target = WORK/(label+'.json')
     if target.exists() or target.is_symlink():
         raise ValueError('fresh CLI report path required')
-    args = [CLI,'--rollback'] if rollback else [CLI,'--upgrade']
+    args = [CLI,'--upgrade']
     args += ['--json',str(target)]
     if apply:
         # Every token is a fixed repository path/option, never imported data.
@@ -79,6 +79,7 @@ def execute(recorder, request, signers):
     if any(r.get('transaction') != expected for r in request['lab_records']):
         raise ValueError('operator lab records do not match actual signed resolver closure')
     WORK.mkdir(mode=0o700)
+    state_a=recorder.state('A')
     cases = {}
     pre_health = health(recorder)
     before_key, before = recorder.inventory()
@@ -119,12 +120,14 @@ def execute(recorder, request, signers):
             raise ValueError('production CLI repeat was not stable')
         repeat_proof=recorder.put(dict(schema=2,kind='repeat',before=repeat_before,
                                       after=recorder.file_identity(),inventory=recorder.inventory()[0]))
+        recovery=service_recovery(recorder)
         return dict(schema=2,kind='production_cli_execution',experiment=recorder.experiment,
             plan=plan,cases=cases,before=before_key,after=after_key,
             installed_transaction=recorder.put(dict(schema=2,kind='installed_transaction',before=before_key,after=after_key)),
             scope=approved['plan']['scope'],apply_exit=applied['exit_code'],repeat_exit=repeated['exit_code'],
             pre_health=pre_health,post_health=health(recorder),package_fault=package_fault,hook_removed=hook_removed,
-            recovery=service_recovery(recorder),repeat=repeat_proof)
+            recovery=recovery,repeat=repeat_proof,state_a=state_a,
+            state_c=json.loads(recorder.objects[recovery])['state'])
     finally:
         # Remove only the exclusive file this execution created in its own guest.
         ADMIN.unlink()

@@ -128,8 +128,9 @@ def complete(directory,epoch,run,experiment,policy=POLICY,signer=None,snapshot_e
                 ''.join(f'{name}:{index+1}:2026-12-28 00:00:00.000000001 +0000:10\n' for index,name in enumerate(names)),when=epoch-15)
     record['acceptance']['repeat'] = put(dict(schema=2,kind='repeat',before=stats,after=stats,inventory=installed))
     record['acceptance']['rollback'] = put(dict(schema=2,kind='rollback',
-        command=cmd('production_cli',['./linux/pqc-check.sh','--rollback','--json','/opt/pqc/candidate-run/rollback.json'],when=epoch-10),
-        report=put({'exit_code':0}),configuration=before,inventory=installed,health=health(),**fresh('B')))
+        command=cmd('production_cli',['./linux/pqc-check.sh','--rollback','--json','/opt/pqc/candidate-run/rollback.json'],
+                    stdout='sshd reloaded\nrolled back 20261228-190000:\n',when=epoch-10),
+        configuration=before,inventory=installed,health=health(),**fresh('B')))
     hash_receipt=cmd('operational',['sha256sum',name],image_hash+'  '+name+'\n')
     image = put(dict(schema=2,kind='official_image',
         download=cmd('operational',['curl','--proto','=https','--fail','--output',name,base+name]),
@@ -322,6 +323,18 @@ class CompletePipeline(unittest.TestCase):
         result=qualify(*self.bundles,self.now,['A'*40])
         self.assertFalse(result['requirements_satisfied'])
         self.assertFalse(result['production_authorized'])
+
+    def test_missing_rollback_cannot_be_a_noop_after_configuration_changes(self):
+        root,record,put=self.records[0]
+        rollback=json.loads((root/record['acceptance']['rollback']).read_bytes())
+        raw=json.loads((root/rollback['command']).read_bytes())
+        raw.update(exit=3,stdout='',stderr='error: no run to roll back in /var/backups/pqc-check\n')
+        rollback['command']=put(raw)
+        record['acceptance']['rollback']=put(rollback)
+        self.replace(0)
+        from v2.operational import verify_lifecycle
+        with self.assertRaises(ValueError):
+            verify_lifecycle(self.bundles[0])
 
     def test_expired_and_copied_evidence_never_eligible(self):
         self.assertFalse(qualify(*self.bundles,self.now+31*86400,['A'*40])['requirements_satisfied'])

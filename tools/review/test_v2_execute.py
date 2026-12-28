@@ -31,6 +31,7 @@ class GuestExecution(unittest.TestCase):
         self.request = dict(schema=2,synthetic=False,requested={'openssh-client:amd64':'2'},lab_records=[self.record])
         self.plan = dict(before=self.before,after=self.after,archives=[dict(package='openssh-client:amd64',version='2',sha256='a'*64)])
         self.actions = []
+        self.recovery=self.recorder.put({'state':'f'*64})
 
     def invoke(self,recorder,label,apply=False,answer='NO',rollback=False):
         self.actions.append((label,answer))
@@ -52,7 +53,8 @@ class GuestExecution(unittest.TestCase):
         with patch('v2.execute.guard'), patch('v2.execute.ADMIN',self.root/'admin.json'), \
              patch('v2.execute.WORK',self.root/'run'),patch('v2.execute.capture',return_value=self.plan), \
              patch('v2.execute.HOOK',self.root/'hook'),patch('v2.execute.health',return_value='e'*64), \
-             patch('v2.execute.service_recovery',return_value='f'*64), \
+             patch('v2.execute.service_recovery',return_value=self.recovery), \
+             patch.object(self.recorder,'state',return_value='f'*64), \
              patch.object(self.recorder,'run',return_value='e'*64), \
              patch('v2.execute.invoke',side_effect=self.invoke), \
              patch.object(self.recorder,'inventory',side_effect=lambda:('c'*64,self.current.copy())), \
