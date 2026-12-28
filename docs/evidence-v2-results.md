@@ -86,7 +86,10 @@ not independent reproduction of an identical candidate implementation.
 
 Synthetic tests cover protocol integrity, actual gpgv signature checking, signed
 index/archive relationships, raw measurements, resolver closure and reproduction
-matching. They do not yet establish the complete positive path through operational
+matching. A test-only projection also passes the actual production schema and
+in-memory planner, and a consistently altered hash is rejected by the consumer.
+APT authentication, lifecycle and probes are mocked for that contract; no real
+installation or production preparation occurs. They do not yet establish the complete positive path through operational
 acceptance, human-review eligibility, production-record projection and isolated
 production CLI acceptance. Both the complete synthetic positive path and a genuine
 production positive path remain unverified. Production authorizations: **zero**.
@@ -94,3 +97,12 @@ production positive path remain unverified. Production authorizations: **zero**.
 The client utility's authenticated file-creation acceptance here is amd64. Native
 arm64 containers were used for the separate v1 experiments; arm64 VM acceptance
 and candidate-specific v2 endpoint qualification remain unverified.
+
+
+The final full guest run at implementation `802d0ad576ea269eb4bb76551dc81580233b7108`
+([52210713967](https://github.com/wed3/pqc-remediate/actions/runs/52210713967)) also
+passed with `EXPECTED_UNSUPPORTED`. Its v2 artifact `18017002152` contained 160
+supporting objects and recomputed SSH already capable/TLS ordinary maintenance.
+The client-file and recovery controls passed again; no package authorization or
+complete production package acceptance was established. Later output-path guards
+are separately covered by unit and container checks.
