@@ -15,6 +15,8 @@ from observations import classify, ML, SN, CLASSICAL
 
 COMMANDS = {
     'production_cli': (),
+    'ssh_endpoint': ('ssh','-vv'),
+    'operational': (),
     'resolver': ('apt-get', '-s', '--no-install-recommends', 'install'),
     'inventory': ('dpkg-query', '-W', '-f=${Package}:${Architecture}\\t${Version}\\t${db:Status-Status}\\n'),
     'ssh_supported': ('ssh', '-Q', 'kex'),

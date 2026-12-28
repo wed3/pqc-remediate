@@ -107,7 +107,7 @@ class Provenance(unittest.TestCase):
                         path=self.record['identity']['workflow'], event='workflow_dispatch', head_sha='a'*40,
                         run_attempt=1, status='completed', conclusion='success',
                         run_started_at=stamp(NOW-70), updated_at=stamp(NOW+20))
-        self.artifact = dict(workflow_run=dict(id=1, head_sha='a'*40), expired=False,
+        self.artifact = dict(name='evidence-v2-ubuntu2404',workflow_run=dict(id=1, head_sha='a'*40), expired=False,
                              digest='sha256:'+'d'*64, created_at=stamp(NOW+10))
         self.jobs = dict(total_count=1, jobs=[dict(id=1, name='laboratory (synthetic)',
                           run_id=1, head_sha='a'*40, conclusion='success', status='completed',

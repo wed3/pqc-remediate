@@ -182,6 +182,15 @@ def main():
                 result['checks']['reproduction'] = compared
                 if compared['state'] == 'conflicting_evidence':
                     result['state'] = 'conflicting_evidence'
+                if args.verify_github:
+                    from v2.qualification import qualify
+                    qualified = qualify(bundle,peer,int(time.time()) if args.now is None else args.now,args.signer)
+                    result['checks']['complete_qualification'] = qualified
+                    if qualified['requirements_satisfied']:
+                        result['state'] = qualified['state']
+                        result['proposals'] = qualified['proposals']
+                        result['gaps'] = ([] if not record['synthetic'] and not peer.manifest['synthetic'] else
+                                          ['synthetic evidence is test-only and cannot be promoted'])
             finally:
                 peer.close()
         if bundle:

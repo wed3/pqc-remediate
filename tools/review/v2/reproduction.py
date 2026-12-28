@@ -53,6 +53,15 @@ def compare(source, reproduction):
             result['state'] = 'conflicting_evidence'
             result['findings'].append('equivalent bound experiment produced contradictory measurements')
             return result
+        a_interop = source.json(a['acceptance']['interoperability'])
+        b_interop = reproduction.json(b['acceptance']['interoperability'])
+        if (isinstance(a_interop,dict) and isinstance(b_interop,dict)
+                and a_interop.get('kind') == b_interop.get('kind') == 'candidate_interoperability'):
+            from .interoperability import verify
+            first, second = verify(source), verify(reproduction)
+            guests = lambda item: set(item['clients'].values()) | set(item['servers'].values())
+            if guests(first) & guests(second):
+                raise ValueError('reproduction reused independently provisioned endpoint guests')
         # Command records include experiment identity. Reusing any measured state
         # object across distinct guests is a copy, regardless of its run label.
         if set(a['states'].values()) & set(b['states'].values()):

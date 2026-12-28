@@ -142,7 +142,7 @@
         ],
         "type": "object"
       },
-      "maxProperties": 256,
+      "maxProperties": 4096,
       "propertyNames": {
         "pattern": "^[0-9a-f]{64}$",
         "type": "string"

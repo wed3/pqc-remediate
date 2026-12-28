@@ -16,6 +16,7 @@ from inputs import decode, read_file
 
 MAX_TOTAL = 256 * 1024**2
 MAX_OBJECT = 64 * 1024**2
+MAX_ARTIFACTS = 4096
 
 
 def canonical(value):

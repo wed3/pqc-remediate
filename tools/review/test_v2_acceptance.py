@@ -26,20 +26,28 @@ def cli_receipts(record,put,epoch=NOW):
         after=a['version'],sha256=a['sha256'],authenticated=True,maintenance=[{'eligible':True}]) for a in tx['archives']])
     reports = dict(initial_refusal=dict(exit_code=2,plan={'blocked':['missing evidence']}),
         plan=dict(exit_code=1,plan=approved),decline=dict(exit_code=3),
+        package_failure=dict(exit_code=3,package_status='failed'),
         apply=dict(exit_code=0,plan=approved,package_status='installed',migration_status='verified',
                    after={a['package']:a['version'] for a in tx['archives']}),repeat=dict(exit_code=0))
     cases = {}
     for label,report in reports.items():
         args = ['./linux/pqc-check.sh','--upgrade','--json','/opt/pqc/candidate-run/'+label.replace('_','-')+'.json']
         text = ''
-        if label in ('decline','apply','repeat'):
+        if label in ('decline','package_failure','apply','repeat'):
             args = ['script','-qec',' '.join([*args,'--apply']),'/dev/null']
             text = 'Type UPGRADE to proceed with remediation: '
         cases[label] = dict(command=command('production_cli',text,args,report['exit_code']),report=put(report),
             before=after if label=='repeat' else before,after=after if label in ('apply','repeat') else before)
+    from v2.operational import HEALTH, HOOK, HOOK_TEXT
+    health = put(dict(schema=2,kind='service_health',commands={name:command('operational',
+        'active\n' if name in ('ssh_active','nginx_active') else '',args) for name,args in HEALTH.items()}))
+    for key in ('pre_health','post_health'):
+        record['acceptance'][key] = health
     item = dict(schema=2,kind='production_cli_execution',experiment=record['identity']['experiment'],
         plan={k:tx[k] for k in ('before','after','requested','archives','baseline_archives')},cases=cases,
-        before=before,after=after,installed_transaction=actual,scope='system',apply_exit=0,repeat_exit=0)
+        before=before,after=after,installed_transaction=actual,scope='system',apply_exit=0,repeat_exit=0,
+        pre_health=health,post_health=health,package_fault=command('operational',HOOK_TEXT,['cat',str(HOOK)]),
+        hook_removed=command('operational','',['test','!','-e',str(HOOK)]),recovery=record['acceptance']['recovery'])
     record['acceptance']['cli'] = put(item)
     return item
 

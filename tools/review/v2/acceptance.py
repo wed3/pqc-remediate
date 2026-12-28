@@ -1,6 +1,7 @@
 """Recompute production CLI execution receipts. Imported pass flags are ignored."""
 
 from .measurements import command, inventory
+from .operational import verify_health, HOOK, HOOK_TEXT
 
 
 def cli(objects):
@@ -8,9 +9,9 @@ def cli(objects):
     tx = record['transaction']
     item = objects.json(record['acceptance']['cli'])
     if (set(item) != {'schema','kind','experiment','plan','cases','before','after','installed_transaction',
-                      'scope','apply_exit','repeat_exit'} or item['schema'] != 2
+                      'scope','apply_exit','repeat_exit','pre_health','post_health','package_fault','hook_removed','recovery'} or item['schema'] != 2
             or item['kind'] != 'production_cli_execution' or item['experiment'] != record['identity']['experiment']
-            or set(item['cases']) != {'initial_refusal','plan','decline','apply','repeat'}):
+            or set(item['cases']) != {'initial_refusal','plan','decline','package_failure','apply','repeat'}):
         raise ValueError('incomplete production CLI execution receipts')
     if (inventory(objects,item['before']) != tx['before'] or inventory(objects,item['after']) != tx['after']
             or item['installed_transaction'] != tx['actual']):
@@ -21,7 +22,7 @@ def cli(objects):
             raise ValueError('archive collection differs from production CLI transaction')
     previous = record['identity']['started']
     reports = {}
-    for label in ('initial_refusal','plan','decline','apply','repeat'):
+    for label in ('initial_refusal','plan','decline','package_failure','apply','repeat'):
         case = item['cases'][label]
         if set(case) != {'command','report','before','after'}:
             raise ValueError('invalid CLI case')
@@ -29,7 +30,7 @@ def cli(objects):
         report = objects.json(case['report'])
         target = '/opt/pqc/candidate-run/'+label.replace('_','-')+'.json'
         args = ['./linux/pqc-check.sh','--upgrade','--json',target]
-        if label in ('decline','apply','repeat'):
+        if label in ('decline','package_failure','apply','repeat'):
             args = ['script','-qec',' '.join([*args,'--apply']),'/dev/null']
         if (raw['argv'] != args or raw['started'] < previous
                 or type(report.get('exit_code')) is not int or report['exit_code'] != raw['exit']):
@@ -43,12 +44,23 @@ def cli(objects):
                 or before_raw['completed'] > raw['started'] or after_raw['started'] < raw['completed']):
             raise ValueError('CLI case changed unexpected packages or inventory ordering')
         reports[label] = report
-        if label in ('decline','apply','repeat') and 'Type UPGRADE to proceed with remediation:' not in raw['stdout']:
+        if label in ('decline','package_failure','apply','repeat') and 'Type UPGRADE to proceed with remediation:' not in raw['stdout']:
             raise ValueError('actual terminal confirmation prompt missing')
     if reports['initial_refusal']['exit_code'] != 2 or not reports['initial_refusal'].get('plan',{}).get('blocked'):
         raise ValueError('initial refusal missing')
     if reports['decline']['exit_code'] != 3:
         raise ValueError('decline did not refuse')
+    failed = reports['package_failure']
+    fault = command(objects,item['package_fault'],'operational')
+    removed = command(objects,item['hook_removed'],'operational')
+    if (failed['exit_code'] != 3 or failed.get('package_status') != 'failed'
+            or fault['argv'] != ['cat',str(HOOK)] or fault['stdout'] != HOOK_TEXT
+            or removed['argv'] != ['test','!','-e',str(HOOK)]):
+        raise ValueError('real package failure and hook removal receipts required')
+    for key in ('pre_health','post_health'):
+        if record['acceptance'][key] != item[key]:
+            raise ValueError('health receipt binding differs')
+        verify_health(objects,item[key])
     approved = reports['plan']['plan']
     expected = {a['package']:dict(version=a['version'],sha256=a['sha256']) for a in tx['archives']}
     changes = approved['transaction']

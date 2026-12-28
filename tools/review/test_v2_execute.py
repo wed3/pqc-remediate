@@ -38,6 +38,8 @@ class GuestExecution(unittest.TestCase):
             report = dict(exit_code=2,plan={'blocked':['missing evidence']})
         elif label=='decline':
             report = dict(exit_code=3)
+        elif label=='package-failure':
+            report = dict(exit_code=3,package_status='failed')
         elif label=='plan':
             report = dict(exit_code=1,plan=dict(blocked=[],scope='system',transaction=[dict(package='openssh-client:amd64',
                 after='2',sha256='a'*64,authenticated=True,maintenance=[{'eligible':True}])]))
@@ -49,6 +51,9 @@ class GuestExecution(unittest.TestCase):
     def run_guest(self):
         with patch('v2.execute.guard'), patch('v2.execute.ADMIN',self.root/'admin.json'), \
              patch('v2.execute.WORK',self.root/'run'),patch('v2.execute.capture',return_value=self.plan), \
+             patch('v2.execute.HOOK',self.root/'hook'),patch('v2.execute.health',return_value='e'*64), \
+             patch('v2.execute.service_recovery',return_value='f'*64), \
+             patch.object(self.recorder,'run',return_value='e'*64), \
              patch('v2.execute.invoke',side_effect=self.invoke), \
              patch.object(self.recorder,'inventory',side_effect=lambda:('c'*64,self.current.copy())), \
              patch.object(self.recorder,'configuration',return_value='d'*64):
@@ -56,7 +61,7 @@ class GuestExecution(unittest.TestCase):
 
     def test_actual_orchestration_order_and_exclusive_lab_evidence_cleanup(self):
         result = self.run_guest()
-        self.assertEqual([a[0] for a in self.actions],['initial-refusal','plan','decline','apply','repeat'])
+        self.assertEqual([a[0] for a in self.actions],['initial-refusal','plan','decline','package-failure','apply','repeat'])
         self.assertIn(('decline','NO'),self.actions)
         self.assertIn(('apply','UPGRADE'),self.actions)
         self.assertEqual(result['kind'],'production_cli_execution')

@@ -17,6 +17,7 @@ from inputs import decode, read_file
 from .archives import capture
 from .collect import Recorder, guard
 from .protocol import ROOT, canonical
+from .operational import health, service_recovery, HOOK, HOOK_TEXT
 
 ADMIN = Path('/etc/pqc-check-candidates.json')
 WORK = Path('/opt/pqc/candidate-run')
@@ -36,6 +37,7 @@ def validate_request(request):
 
 
 def invoke(recorder, label, apply=False, answer='NO', rollback=False):
+    guard(recorder.experiment,privileged=True)
     before_key, _ = recorder.inventory()
     target = WORK/(label+'.json')
     if target.exists() or target.is_symlink():
@@ -73,6 +75,7 @@ def execute(recorder, request, signers):
         raise ValueError('operator lab records do not match actual signed resolver closure')
     WORK.mkdir(mode=0o700)
     cases = {}
+    pre_health = health(recorder)
     before_key, before = recorder.inventory()
     cases['initial_refusal'], refused = invoke(recorder,'initial-refusal')
     if refused['exit_code'] != 2 or not refused.get('plan',{}).get('blocked'):
@@ -90,6 +93,16 @@ def execute(recorder, request, signers):
         cases['decline'], declined = invoke(recorder,'decline',True,'NO')
         if declined['exit_code'] != 3 or recorder.inventory()[1] != before:
             raise ValueError('declining changed packages or did not refuse')
+        with HOOK.open('x') as stream:
+            stream.write(HOOK_TEXT)
+        try:
+            package_fault = recorder.run('operational',['cat',str(HOOK)])
+            cases['package_failure'], failed = invoke(recorder,'package-failure',True,'UPGRADE')
+            if failed['exit_code'] != 3 or failed.get('package_status') != 'failed' or recorder.inventory()[1] != before:
+                raise ValueError('package failure did not preserve original inventory')
+        finally:
+            HOOK.unlink()
+        hook_removed = recorder.run('operational',['test','!','-e',str(HOOK)])
         cases['apply'], applied = invoke(recorder,'apply',True,'UPGRADE')
         after_key, after = recorder.inventory()
         if after != plan['after'] or applied.get('package_status') != 'installed':
@@ -101,7 +114,9 @@ def execute(recorder, request, signers):
         return dict(schema=2,kind='production_cli_execution',experiment=recorder.experiment,
             plan=plan,cases=cases,before=before_key,after=after_key,
             installed_transaction=recorder.put(dict(schema=2,kind='installed_transaction',before=before_key,after=after_key)),
-            scope=approved['plan']['scope'],apply_exit=applied['exit_code'],repeat_exit=repeated['exit_code'])
+            scope=approved['plan']['scope'],apply_exit=applied['exit_code'],repeat_exit=repeated['exit_code'],
+            pre_health=pre_health,post_health=health(recorder),package_fault=package_fault,hook_removed=hook_removed,
+            recovery=service_recovery(recorder))
     finally:
         # Remove only the exclusive file this execution created in its own guest.
         ADMIN.unlink()

@@ -12,6 +12,9 @@ from .protocol import ROOT, digest
 MEASUREMENT_ROOTS = ('tools/compatibility/', 'tools/discovery/', 'tools/review/v2/',
                      'linux/tests/vm/', 'compatibility/schemas/')
 MEASUREMENT_FILES = ('linux/pqc-check.sh', 'linux/pqc-ssh-client.py',
+                     'linux/validate_evidence.py', 'linux/evidence.schema.json',
+                     '.github/workflows/vm-acceptance.yml', '.github/workflows/compatibility-testing.yml',
+                     '.github/workflows/evidence-reproduction.yml',
                      'compatibility/evidence-v2.schema.json')
 
 
@@ -59,6 +62,10 @@ def check(record, archive, get=api):
                     '.github/workflows/evidence-reproduction.yml': 'reproduce',
                     '.github/workflows/vm-acceptance.yml': 'virtual ('}
         job = next(j for j in jobs['jobs'] if j['id'] == identity['job'])
+        distro = record['environment']['distro']
+        release = record['environment']['release']
+        label = {('ubuntu','jammy'):'ubuntu2204',('ubuntu','noble'):'ubuntu2404',('ubuntu','resolute'):'ubuntu2604',
+                 ('debian','bookworm'):'debian12',('debian','trixie'):'debian13'}[distro,release]
         valid = (
             run['repository']['full_name'] == run['head_repository']['full_name'] == REPO
             and run['head_branch'] == 'main'
@@ -71,6 +78,7 @@ def check(record, archive, get=api):
             <= timestamp(artifact['created_at']) <= timestamp(run['updated_at'])
             and artifact['workflow_run']['id'] == int(identity['run'])
             and artifact['workflow_run']['head_sha'] == identity['commit']
+            and artifact['name'] == 'evidence-v2-'+label
             and artifact['expired'] is False
             and artifact['digest'] == 'sha256:'+archive['sha256']
             and 0 < jobs['total_count'] == len(jobs['jobs']) <= 100

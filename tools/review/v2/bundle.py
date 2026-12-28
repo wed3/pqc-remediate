@@ -8,9 +8,9 @@ import struct
 import zipfile
 
 from inputs import decode, read_file, safe_name
-from .protocol import Objects, MAX_OBJECT, MAX_TOTAL, validate
+from .protocol import Objects, MAX_OBJECT, MAX_TOTAL, MAX_ARTIFACTS, validate
 
-MAX_FILES = 258
+MAX_FILES = MAX_ARTIFACTS+2
 MAX_MANIFEST = 2 * 1024**2
 
 
@@ -28,7 +28,7 @@ class Bundle(Objects):
         _, disk, directory_disk, disk_count, count, size, start, comment = struct.unpack_from(
             '<4s4H2IH', data, offset)
         if (disk or directory_disk or disk_count != count or count > MAX_FILES
-                or size > 512*1024 or start+size != offset or offset+22+comment != len(data)):
+                or size > 1024*1024 or start+size != offset or offset+22+comment != len(data)):
             raise ValueError('unsupported or oversized ZIP directory')
         self.archive = dict(name=path.name, sha256=hashlib.sha256(data).hexdigest())
         self.zip = zipfile.ZipFile(io.BytesIO(data))

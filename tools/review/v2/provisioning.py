@@ -25,7 +25,7 @@ def descriptor(objects):
             experiment={'const': record['identity']['experiment']},
             started={'type': 'integer', 'minimum': 1}, completed={'type': 'integer', 'minimum': 1},
             image={'const': record['environment']['image']}, inventory={'$ref': '#/$defs/object'},
-            archives=dict(type='array', minItems=1, maxItems=256, uniqueItems=True,
+            archives=dict(type='array', minItems=1, maxItems=4096, uniqueItems=True,
                           items={'$ref': '#/$defs/archive'})))
     jsonschema.validate(item, schema)
     identity = record['identity']

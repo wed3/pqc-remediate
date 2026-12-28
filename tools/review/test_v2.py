@@ -455,6 +455,49 @@ class SignedOrigin(unittest.TestCase):
             self.assertTrue(result['current_eligible'])
             self.assertEqual(len(result['provisioning']['archives']), len(record['transaction']['before']))
 
+    def test_real_signed_complete_synthetic_pipeline_never_promotes(self):
+        from test_v2_pipeline import complete, archive, api_for
+        from v2.qualification import qualify
+        from github import api
+        import subprocess
+        import time
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            signed = {}
+            def sign(data):
+                if data not in signed:
+                    source = root/('Release'+str(len(signed)))
+                    output = source.with_suffix('.signed')
+                    source.write_bytes(data)
+                    subprocess.run(['gpg','--batch','--homedir',str(self.home),'--armor',
+                        '--output',str(output),'--clearsign',str(source)],check=True,capture_output=True,timeout=15)
+                    signed[data] = output.read_bytes()
+                return signed[data]
+            policy = copy.deepcopy(POLICY)
+            policy['vendors']['ubuntu']['keyring'] = str(self.keyring)
+            epoch = int(time.time())+600
+            records=[]
+            for i in range(2):
+                work=root/str(i);work.mkdir()
+                record,_,_=complete(work,epoch+i*200,str(i+1),'guest-'+str(i+1)*32,policy,sign,epoch-1000)
+                records.append((work,record))
+            records[1][1]['reproduction_of'] = digest(records[0][1])
+            records[1][1]['identity']['workflow'] = '.github/workflows/evidence-reproduction.yml'
+            bundles=[archive(work,record,i+1) for i,(work,record) in enumerate(records)]
+            try:
+                get=api_for(bundles)
+                api.cache_clear()
+                with patch('github.read',side_effect=lambda endpoint:canonical(get(endpoint))):
+                    result=qualify(*bundles,epoch+400,[self.fingerprint],policy)
+                self.assertTrue(result['requirements_satisfied'],result)
+                self.assertEqual(result['state'],'complete_test_evidence')
+                self.assertEqual(result['proposals'],[])
+                self.assertFalse(result['production_authorized'])
+            finally:
+                api.cache_clear()
+                for bundle in bundles:
+                    bundle.close()
+
     def test_modified_signed_metadata(self):
         import subprocess
         modified = self.inrelease.read_bytes().replace(b'Origin: Synthetic', b'Origin: Modified')

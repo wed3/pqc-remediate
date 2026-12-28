@@ -16,7 +16,7 @@ import subprocess
 import time
 import zipfile
 
-from .protocol import ROOT, canonical, digest, validate, MAX_OBJECT, MAX_TOTAL
+from .protocol import ROOT, canonical, digest, validate, MAX_OBJECT, MAX_TOTAL, MAX_ARTIFACTS
 from .measurements import COMMANDS
 
 
@@ -42,7 +42,7 @@ class Recorder:
         key = hashlib.sha256(data).hexdigest()
         limit = 2*1024**2 if media == 'application/json' else MAX_OBJECT
         if (not data or len(data) > limit or key not in self.objects
-                and (len(self.objects) >= 250 or sum(len(x) for x in self.objects.values())+len(data) > MAX_TOTAL)):
+                and (len(self.objects) >= MAX_ARTIFACTS or sum(len(x) for x in self.objects.values())+len(data) > MAX_TOTAL)):
             raise ValueError('measurement budget exceeded')
         self.objects[key] = data
         self.artifacts[key] = dict(size=len(data), media=media)
