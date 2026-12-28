@@ -6,6 +6,33 @@ The [protocol document](evidence-v2.md) lists the missing implementations and tr
 assumptions. The production bundle, schema and standalone authorization logic
 remain unchanged.
 
+## Frozen experimental v0.1.4 checkpoint
+
+Implementation checkpoint `4bfc1bf` passed
+[CI 52368948775](https://github.com/wed3/pqc-remediate/actions/runs/52368948775):
+353 tests, including mandatory real-signing integration tests. The sections below
+retain earlier measurements; they do not imply complete candidate acceptance.
+
+Manual [VM run 52363833241](https://github.com/wed3/pqc-remediate/actions/runs/52363833241)
+failed as expected at runner-side request validation with
+`ValueError: explicit nonsynthetic operator candidate request required`.
+Its input declared `synthetic: true`; validation stopped execution before the
+guest driver. This is a successful rejection check, not positive VM acceptance.
+
+The later ordinary Ubuntu 22.04
+[VM run 52362356744](https://github.com/wed3/pqc-remediate/actions/runs/52362356744)
+passed with `EXPECTED_UNSUPPORTED`. Its result artifact digest matched independent
+API metadata. Continuity and snapshot controls passed; package recovery and global
+configuration rollback were explicitly skipped. No qualifying candidate package
+installation or complete v2 reproduction was demonstrated.
+
+Development is frozen. Complete controller orchestration, additional endpoint
+provisioning, automated promotion, further synthetic infrastructure, ARM64 VM
+acceptance and signed database distribution are deferred. Production
+authorizations remain **zero**.
+
+## Earlier development measurements
+
 The previously pending full Ubuntu 22.04 VM run
 [52214284320](https://github.com/wed3/pqc-remediate/actions/runs/52214284320)
 at `94d86689ad8f52b59cba7f09d722c2afd17a0c96` completed successfully with
@@ -115,15 +142,15 @@ retries and conflicts. No genuine qualifying candidate needed reproduction, and
 no real v2 package reproduction was established. The two guest control runs are
 not independent reproduction of an identical candidate implementation.
 
-Synthetic tests cover protocol integrity, actual gpgv signature checking, signed
-index/archive relationships, raw measurements, resolver closure and reproduction
-matching. A test-only projection also passes the actual production schema and
-in-memory planner, and a consistently altered hash is rejected by the consumer.
-APT authentication, lifecycle and probes are mocked for that contract; no real
-installation or production preparation occurs. They do not yet establish the complete positive path through operational
-acceptance, human-review eligibility, production-record projection and isolated
-production CLI acceptance. Both the complete synthetic positive path and a genuine
-production positive path remain unverified. Production authorizations: **zero**.
+At the frozen checkpoint, synthetic tests cover the complete logical verification
+path: archive collection against fixture transport, actual gpg/gpgv in CI, raw
+measurements, resolver closure, recovery and endpoint checks, separately generated
+reproduction, independent API fixtures, production-schema projection and the
+unchanged consumer using mocked APT/service actors. Changed, missing, expired,
+conflicting and relabelled synthetic evidence is rejected. Complete synthetic
+evidence remains test-only, with no proposals or human-review eligibility.
+These tests establish no real privileged installation or genuine production
+positive path. Production authorizations: **zero**.
 
 The client utility's authenticated file-creation acceptance here is amd64. Native
 arm64 containers were used for the separate v1 experiments; arm64 VM acceptance

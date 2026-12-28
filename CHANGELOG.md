@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+## Experimental v0.1.4 (prerelease preparation)
+
+Phase 2D development is frozen for this experimental prerelease. The production
+authorization bundle remains empty; no qualifying package upgrade is approved.
+
+* Implemented retained signed archive collection for exact candidate transactions,
+  dependencies and complete starting inventories, plus guarded disposable-guest
+  execution through the existing production CLI authorization mechanism.
+* Added independent transaction, recovery, runtime, endpoint and provenance
+  verifiers, persistent guest session primitives and a reproduction launch
+  interface. These components do not yet form a complete automated guest capture
+  or independent reproduction workflow.
+* Completed the synthetic verification pipeline through independent validation,
+  reproduction checks, test-only record projection and an isolated production
+  consumer with mocked package/service actors. Synthetic evidence yields no
+  production proposals or authorization.
+* Deferred complete guest-controller orchestration, additional independent endpoint
+  provisioning, automated evidence promotion, further synthetic infrastructure,
+  ARM64 VM acceptance and signed database distribution. Incomplete evidence stays
+  blocked. See the [implementation limits](docs/evidence-v2.md#remaining-implementation-limits).
+
 * Added [fresh development measurements](docs/evidence-v2-results.md), including
   raw guest controls, signed discovery, native experiments and independent
   generic endpoints. Complete production promotion remains unfinished.

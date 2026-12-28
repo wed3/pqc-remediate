@@ -5,6 +5,10 @@ readable by the existing reviewer and cannot acquire missing measurements by
 conversion. Version 2 is a separate protocol; adding fields to v1 does not opt in.
 The production bundle and standalone authorization rules remain unchanged.
 
+Phase 2D development is frozen for experimental v0.1.4 prerelease preparation.
+The implemented components below are experimental review and disposable-guest
+tools. Production authorizations remain **zero**.
+
 ## Trust boundaries
 
 An observation is an untrusted manifest, not a set of accepted conclusions.
@@ -82,19 +86,22 @@ objects use canonical serialization. The reviewer accepts explicit `--signer`
 primary fingerprints from independent administrator review; never take these
 from an observation. Without them, signed-origin verification stays missing.
 The installed keyring path comes from repository policy, never imported data.
-Only retained clear-signed InRelease and uncompressed Packages are supported
-currently. Detached Release signatures and compressed indexes are not accepted.
+The origin verifier consumes retained clear-signed InRelease and uncompressed
+Packages. The archive collector can fetch signed Packages.xz, verify compressed
+and uncompressed identities, and retain the uncompressed index. Detached Release
+signatures are not supported.
 Security eligibility is recomputed using the existing conservative policy;
-unknown dependencies remain blocked. No remote retrieval occurs.
+unknown dependencies remain blocked. Offline review does not retrieve repository
+archives; the explicit collector performs official HTTPS acquisition separately.
 
 The CLI emits deterministic JSON with explicit missing checks. Integrity alone
 leaves `incomplete_evidence`; expired records become `expired_evidence`. Invalid
 proof becomes `invalid_evidence`; failed current eligibility becomes
 `blocked_security_lifecycle`. Correct hashes and forged result objects cannot
 produce readiness. These are infrastructure checks, not measured acceptance.
-No v2 observation is currently production eligible. Guest acceptance, independent
-provenance, resolver replay, reproduction and promotion need separate verification
-before any readiness claim. Bookworm backports stay suspended and the policy
+No v2 observation is currently production eligible. Complete guest capture and
+independent reproduction remain unfinished, despite implemented component
+verifiers. Bookworm backports stay suspended and the policy
 review deadline stays 27 March 2027.
 
 ## Raw control collection
@@ -171,18 +178,35 @@ Synthetic fixtures never authorize production preparation.
 
 ## Remaining implementation limits
 
-There is no automatic approval or evidence writer. Archive verification currently
-covers declared changed-package baseline and candidate archives and optionally
-full provisioning archives as described below. Real measured artifacts still
-lack complete unchanged-runtime and guest-provisioning archive proof; this stays
-an explicit review blocker. Privileged independent resolver execution and collection for candidate transactions,
-production CLI package acceptance and recovery receipts, independent endpoint
-qualification, targeted v2 reproduction execution and a fully verified proposed
-production record are still missing. Readiness remains blocked by those specific
-requirements. Synthetic tests currently cover manifest/origin handling, raw
-causal recomputation and reproduction matching; they do **not** yet demonstrate
-the complete production positive path. No genuine qualifying transaction or
-production authorization is established by these changes.
+There is no automatic approval or evidence writer. Real archive collection now
+retains exact starting packages, unchanged runtime libraries, candidate archives
+and independently resolved dependencies when the required versions are available
+in authenticated indexes. Missing historical versions are refused, never replaced.
+Current maintenance policy remains conservative for every package.
+
+The candidate actor executes the existing CLI only in a designated disposable
+guest using explicit operator-supplied administrator lab records. It collects
+refusal, confirmation, package failure, apply, repeat and service recovery records.
+Synthetic requests are refused before guest launch. Session phase primitives and
+strict lifecycle and candidate-specific nine-pair endpoint verifiers exist, but
+the controller does not yet assemble a complete capture or provision those
+independent endpoints. The reproduction launcher pins the source implementation,
+image and starting inventory; the current driver returns an incomplete execution
+capsule, not successful full v2 reproduction.
+
+Synthetic tests exercise the complete logical verification path, including real
+archive collection against fixture transport, real signing in CI, independent
+provenance API fixtures, reproduction checks, record projection and the unchanged
+consumer with mocked APT and service actors. Passing synthetic checks returns
+`complete_test_evidence`, empty proposals and no authorization. It does not grant
+human-review eligibility or demonstrate a real privileged package installation.
+
+Complete guest-controller orchestration, additional independent endpoint
+provisioning, full automated evidence promotion, further synthetic infrastructure,
+ARM64 VM acceptance and signed database distribution are intentionally deferred
+from experimental v0.1.4. Incomplete paths remain blocked. No genuine qualifying
+transaction or production authorization is established. The absence of a genuine
+candidate is separate from these implementation limits.
 
 Retained-origin verification currently requires baseline and candidate archives
 to be present in retained authenticated indexes. The optional
@@ -203,9 +227,10 @@ and unchanged packages. This does not prove the build time of packages already
 inside an image or accept an arbitrary historical timestamp for them. Official
 image/provisioning attestation remains a separate blocker.
 
-The control collector does not yet retain this complete archive set. Existing
-artifacts therefore still lack this proof. The current 256-object/256-MiB bundle
-limits stay enforced; larger inventories cannot qualify by omitting archives.
+The default control collector does not invoke the complete archive collector.
+Existing control artifacts therefore still lack this proof. The current
+4096-object/256-MiB bundle limits, with 64 MiB per object, stay enforced; larger
+inventories cannot qualify by omitting archives.
 The signing test generates an ephemeral synthetic key in CI; it is skipped only
 when the local sandbox cannot start gpg-agent and is mandatory in CI.
 
