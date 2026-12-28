@@ -55,6 +55,11 @@ class Preference(unittest.TestCase):
         ssh.effective.return_value = dict(kexalgorithms=[S+','+C])
         self.assertEqual(self.plan()['state'], 'already_hybrid')
 
+    def test_existing_sntrup_alias_order_is_preserved(self):
+        ssh.effective.return_value = dict(kexalgorithms=[','.join((S, ssh.HYBRIDS[1], C))])
+        ssh.subprocess.check_output.return_value = '\n'.join((S, ssh.HYBRIDS[1], C))
+        self.assertEqual(self.plan()['state'], 'already_hybrid')
+
     def test_existing_sntrup_can_prefer_allowed_mlkem(self):
         ssh.effective.return_value = dict(kexalgorithms=[','.join((S, M, C))])
         ssh.subprocess.check_output.return_value = '\n'.join((S, M, C))

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Added [fresh development measurements](docs/evidence-v2-results.md), including
+  raw guest controls, signed discovery, native experiments and independent
+  generic endpoints. Complete production promotion remains unfinished.
+
 * Added an explicitly authorized per-destination [SSH client preference file](docs/ssh-client-preference.md),
   with supported SNTRUP fallback, policy refusal, validation and removal.
   System and user SSH configuration and default CLI behavior stay intact.

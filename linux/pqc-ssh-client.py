@@ -127,7 +127,7 @@ def plan(destination, user=None, system=Path('/etc/ssh/ssh_config'),
                   proposed=allowed, configuration=identities, policy_paths=[str(user), str(system), str(dropins)], backups_required=False,
                   scope='explicit ssh -F invocation for this destination only',
                   authentication='unchanged classical signatures', original=original)
-    if choices and allowed[0] == choices[0]:
+    if choices and allowed[0] in choices and (allowed[0] == HYBRIDS[0] or choices[0] != HYBRIDS[0]):
         result['state'] = 'already_hybrid'
         return result
     if not choices:

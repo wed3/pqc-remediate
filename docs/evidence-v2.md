@@ -208,3 +208,28 @@ with no transaction have no primary requests and cannot propose a package upgrad
 V2 labels first demonstrated hybrid capability as `first_hybrid_capability`;
 v1 labels and records remain unchanged. This does not claim post-quantum
 signatures or first availability of every possible post-quantum algorithm.
+
+## Local development
+
+On CachyOS I run the tests that do not require a distribution package manager:
+
+```sh
+python3 -B -m unittest discover -s linux/tests
+python3 -B -m unittest discover -s tools/review
+python3 -B -m unittest discover -s tools/compatibility
+python3 linux/validate_evidence.py
+```
+
+The discovery suite uses `dpkg --compare-versions`; run it in Actions or a
+disposable distribution guest. The complete offline wrapper also needs
+ShellCheck. Workflow syntax is checked in CI using immutable actionlint source.
+The signing integration tests require a working ephemeral gpg-agent; the local
+sandbox cannot start it, so CI requires those tests without the local skip.
+No APT/dpkg installation, host SSH edits or privileged host operations are needed.
+
+Library aliases require actual `readlink -f` command records followed by ownership
+queries against the resolved paths. The verifier does not infer `/lib` to
+`/usr/lib` relationships from path spelling. Existing records without the required
+resolution proof remain incomplete. The client integration test covers stock
+Debian 12/13 and Ubuntu 22.04/24.04/26.04 in disposable containers, preserving
+already preferred hybrids and requiring explicit consent for a separate file.

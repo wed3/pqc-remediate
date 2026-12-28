@@ -174,6 +174,30 @@ class Measurements(unittest.TestCase):
         with self.assertRaises(ValueError):
             four_states(self.store())
 
+    def test_anonymous_deleted_mapping_is_not_a_stale_crypto_library(self):
+        for phase in 'ABCD':
+            def anonymous(d):
+                runtime = self.store().json(d['runtime'])
+                maps = runtime['services']['nginx']['maps']
+                receipt = self.store().json(maps)
+                receipt['stdout'] += '\n/dev/zero (deleted)\n'
+                runtime['services']['nginx']['maps'] = self.put(receipt)
+                d['runtime'] = self.put(runtime)
+            self.alter(phase, anonymous)
+        self.assertTrue(four_states(self.store())['runtime_verified'])
+
+    def test_deleted_crypto_mapping_still_blocks(self):
+        def stale(d):
+            runtime = self.store().json(d['runtime'])
+            maps = runtime['services']['nginx']['maps']
+            receipt = self.store().json(maps)
+            receipt['stdout'] += '\n/usr/lib/libcrypto.so.3 (deleted)\n'
+            runtime['services']['nginx']['maps'] = self.put(receipt)
+            d['runtime'] = self.put(runtime)
+        self.alter('A', stale)
+        with self.assertRaises(ValueError):
+            four_states(self.store())
+
     def test_wrong_inventory(self):
         self.alter('C', lambda d: d.update(inventory=self.command('inventory',
                    'openssh-client:amd64\t0\tinstalled\n')))

@@ -1,10 +1,11 @@
 """Bounded GitHub reads; credentials stay in the acquiring process environment."""
 
-import json
 from functools import lru_cache
 import selectors
 import subprocess
 import time
+
+from inputs import decode
 
 REPO = "wed3/pqc-remediate"
 
@@ -40,4 +41,4 @@ def read(endpoint, limit=2 * 1024**2, timeout=45):
 
 @lru_cache(maxsize=128)
 def api(endpoint):
-    return json.loads(read(endpoint))
+    return decode(read(endpoint))

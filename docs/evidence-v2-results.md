@@ -1,0 +1,94 @@
+# Evidence verification measurements
+
+These are development measurements from 28 December 2026 UTC. The complete
+production promotion path is unfinished. No record is approved by these results.
+The [protocol document](evidence-v2.md) lists the missing implementations and trust
+assumptions. The production bundle, schema and standalone authorization logic
+remain unchanged.
+
+| Measurement | Source implementation | Run |
+|---|---|---|
+| Signed discovery, ten platform combinations | `48d91de7a81eb0355d4a86824613fa11ecaa1ea9` | [52206557433](https://github.com/wed3/pqc-remediate/actions/runs/52206557433) |
+| Native four-state experiments, amd64 and arm64 | `2822c923ee47a890c8fd5722e90462519af20b3b` | [52207109548](https://github.com/wed3/pqc-remediate/actions/runs/52207109548) |
+| Independent generic SSH/TLS endpoints | `48d91de7a81eb0355d4a86824613fa11ecaa1ea9` | [52206560227](https://github.com/wed3/pqc-remediate/actions/runs/52206560227) |
+| Full Ubuntu 22.04 guest acceptance | `2822c923ee47a890c8fd5722e90462519af20b3b` | [52207111309](https://github.com/wed3/pqc-remediate/actions/runs/52207111309) |
+| Earlier full guest and first raw v2 collection | `b366b4b399ca34dc14b0a3e7a8f39d1f87f3dda3` | [52205490269](https://github.com/wed3/pqc-remediate/actions/runs/52205490269) |
+| Raw v2 collection smoke test | `48d91de7a81eb0355d4a86824613fa11ecaa1ea9` | [52206563128](https://github.com/wed3/pqc-remediate/actions/runs/52206563128) |
+| Explicit library-resolution collection | `67c5d369ce3051f63c0c12d534dfc69b0f5bd88c` | [52208910871](https://github.com/wed3/pqc-remediate/actions/runs/52208910871) |
+| CI, real signing and five-distribution client checks | `67c5d369ce3051f63c0c12d534dfc69b0f5bd88c` | [52208912100](https://github.com/wed3/pqc-remediate/actions/runs/52208912100) |
+| APT integration | `67c5d369ce3051f63c0c12d534dfc69b0f5bd88c` | [52208912080](https://github.com/wed3/pqc-remediate/actions/runs/52208912080) |
+| Read-only evidence review | `67c5d369ce3051f63c0c12d534dfc69b0f5bd88c` | [52208913447](https://github.com/wed3/pqc-remediate/actions/runs/52208913447) |
+| Reproduction dry run | `67c5d369ce3051f63c0c12d534dfc69b0f5bd88c` | [52208916156](https://github.com/wed3/pqc-remediate/actions/runs/52208916156) |
+
+## Discovery and causal results
+
+All ten discovery archives matched their independent API digests and report
+schemas. The five releases on two architectures produced 20 upgrade leads:
+14 passed the existing maintenance policy and six were lifecycle-blocked.
+Discovery alone established no tested capability or production authorization.
+Bookworm backports remain suspended. The policy deadline remains 27 March 2027.
+
+Fresh native experiment archives were separately acquired with API digest checks
+and processed without extraction. The existing reviewer recomputed 20 distinct
+v1 observations: ten already capable, four configuration-only and six
+lifecycle-blocked. There were no invalid records, conflicts, package-dependent
+gains, reproduction requests or production proposals. These v1 records retain
+their original limitations and cannot become production eligible through v2.
+
+The full Ubuntu guest result is `EXPECTED_UNSUPPORTED`: production package
+remediation still refuses the ML-KEM gap. The explicit client-file utility
+successfully authenticated with `sntrup761x25519-sha512@openssh.com`, required
+confirmation, handled a declined prompt, repeated without rewriting, removed
+its file on rollback and refused an explicit administrator restriction. Package
+and server configuration hashes remained unchanged. These are client preference
+controls for one isolated destination, not package authorization or universal
+compatibility. The guest also passed session continuity, reboot, generic service
+failure recovery and snapshot restoration. Package recovery was skipped; the
+production CLI's global configuration rollback was not exercised by this
+unsupported case. The explicit client-file removal was exercised.
+
+## Interoperability
+
+The five independent server environments and five client environments produced
+25 pairs and 400 requested SSH cases: 233 authenticated, 107 refused negotiation
+and 60 were unsupported client requests. All default SSH connections authenticated:
+four used ML-KEM hybrids, sixteen SNTRUP hybrids and five classical Curve25519.
+Host and user authentication signatures remained classical in these measurements.
+
+OpenSSL/nginx negotiated X25519MLKEM768 in four pairs and X25519 in 21. GnuTLS
+connected in all 25 pairs. Apache and HAProxy each had four ML-KEM and 21 X25519
+results. Caddy had twenty measured X25519 results and five unavailable combinations.
+These are generic current-build comparisons, not qualification of a particular
+candidate transaction or a claim of post-quantum authentication.
+
+## V2 and remaining verification
+
+The first two downloaded raw v2 archives contained 119 and 128 supporting objects.
+Their object digests validated, but full measurement verification remained
+incomplete: ownership queries against `/lib` aliases lacked the independently
+recorded physical-path relationship. The verifier retained that failure instead
+of inferring missing proof. The subsequent collector archive from run 52208910871 contained 155 supporting
+objects, including explicit resolution and ownership commands. Inspection also
+identified nginx's ordinary anonymous `/dev/zero (deleted)` mapping. The runtime
+verifier now distinguishes that mapping from a deleted SSL/crypto library, which
+still blocks verification. Replaying the retained raw archive with this correction
+recomputed all four states: SSH already capable and TLS ordinary maintenance.
+The record remains `incomplete_evidence`, with zero proposals and authorizations.
+Operational acceptance and production provenance are not inferred from this result.
+
+Development refs remain untrusted for production provenance. The structural
+reproduction tests use synthetic fixtures and verify exact bindings, copies,
+retries and conflicts. No genuine qualifying candidate needed reproduction, and
+no real v2 package reproduction was established. The two guest control runs are
+not independent reproduction of an identical candidate implementation.
+
+Synthetic tests cover protocol integrity, actual gpgv signature checking, signed
+index/archive relationships, raw measurements, resolver closure and reproduction
+matching. They do not yet establish the complete positive path through operational
+acceptance, human-review eligibility, production-record projection and isolated
+production CLI acceptance. Both the complete synthetic positive path and a genuine
+production positive path remain unverified. Production authorizations: **zero**.
+
+The client utility's authenticated file-creation acceptance here is amd64. Native
+arm64 containers were used for the separate v1 experiments; arm64 VM acceptance
+and candidate-specific v2 endpoint qualification remain unverified.

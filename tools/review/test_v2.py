@@ -90,6 +90,7 @@ class Protocol(unittest.TestCase):
         result = review(self.record, self.root, NOW)
         record_provenance(result, [])
         self.assertEqual(result['checks']['github_provenance'], 'verified')
+        self.assertEqual(result['checks']['content_provenance'], 'verified_artifact_source')
         self.assertNotIn(GAPS[0], result['gaps'])
         self.assertIn(GAPS[4], result['gaps'])
         self.assertFalse(result['production_authorized'])
@@ -164,6 +165,14 @@ class Protocol(unittest.TestCase):
         (self.root / key).unlink()
         with self.assertRaises(FileNotFoundError):
             Objects(self.root, self.record).verify_all()
+
+    def test_api_metadata_duplicate_keys(self):
+        from github import api
+        api.cache_clear()
+        self.addCleanup(api.cache_clear)
+        with patch('github.read', return_value=b'{"id":1,"id":2}'):
+            with self.assertRaises(ValueError):
+                api('synthetic-metadata-only')
 
     def test_duplicate_keys(self):
         key = self.put(b'{"a":1,"a":2}', 'text/plain')

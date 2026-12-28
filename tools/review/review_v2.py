@@ -109,6 +109,7 @@ def record_provenance(result, missing):
     result['gaps'].extend(missing)
     if missing:
         return
+    result['checks']['content_provenance'] = 'verified_artifact_source'
     discharged = {GAPS[0]}
     if result['checks'].get('measurements') == 'recomputed_from_untrusted_command_records':
         result['checks']['measurements'] = 'recomputed_from_verified_provenance'

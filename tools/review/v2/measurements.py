@@ -254,7 +254,7 @@ def runtime(objects, key, packages):
             raise ValueError('invalid service runtime proof')
         receipt = command(objects, data['maps'], 'process_maps')
         if (len(receipt['argv']) != 2 or not re.fullmatch(r'/proc/[1-9][0-9]{0,9}/maps', receipt['argv'][1])
-                or '(deleted)' in receipt['stdout']):
+                or re.search(r'(?m)/\S*/lib(?:ssl|crypto)\.so[^\n]* \(deleted\)', receipt['stdout'])):
             raise ValueError('unavailable or stale service runtime')
         paths = sorted(set(re.findall(r'(?m)^.*?(/\S*/lib(?:ssl|crypto)\.so\S*)\s*$', receipt['stdout'])))
         mapped = ownership(paths, data['owners'])

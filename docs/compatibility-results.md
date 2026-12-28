@@ -126,3 +126,6 @@ pushes tested read-only development behavior. Bookworm backports remain suspende
 and the policy review deadline remains 27 March 2027. No administrator evidence,
 production authorization, signed database distribution, DNF or pacman support
 was added.
+
+The [28 December development measurements](evidence-v2-results.md) are recorded
+separately with their exact source commits, proof limits and zero authorizations.
