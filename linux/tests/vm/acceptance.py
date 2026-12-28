@@ -66,7 +66,7 @@ def setup():
             "Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg\n")
     cmd("apt-get", "-o", "APT::Update::Error-Mode=any", "update", timeout=400)
     cmd("apt-get", "install", "--no-install-recommends", "-y", "python3-apt", "nginx", "gpgv",
-        "openssl", "iproute2", "util-linux", "openssh-server", "openssh-client", timeout=500)
+        "openssl", "iproute2", "util-linux", "openssh-server", "openssh-client", "python3-jsonschema", timeout=500)
     step("https")
     cmd("openssl", "req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-x509",
         "-days", "2", "-subj", "/CN=localhost", "-keyout", "/root/lab.key", "-out", "/root/lab.pem")

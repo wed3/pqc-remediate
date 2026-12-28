@@ -1,0 +1,139 @@
+"""Synthetic command transcripts. No network, guests, keys or production grants."""
+
+import copy
+from pathlib import Path
+import tempfile
+import unittest
+
+from test_v2 import fixture, NOW
+from v2.measurements import COMMANDS, four_states
+from v2.protocol import Objects
+from v2.collect import Recorder
+from unittest.mock import patch
+
+C, M, X = 'curve25519-sha256', 'mlkem768x25519-sha256', 'X25519'
+
+
+def measurements(directory):
+    record, put = fixture(directory)
+    for inventory in (record['environment']['inventory'], record['transaction']['before'], record['transaction']['after']):
+        inventory['libssl3:amd64'] = '1'
+    def command(operation, stdout='', stderr='', extra=(), status=0):
+        return put(dict(schema=2, kind='command', experiment=record['identity']['experiment'],
+                        operation=operation, argv=[*COMMANDS[operation], *extra],
+                        started=NOW-20, completed=NOW-10, exit=status, stdout=stdout, stderr=stderr))
+
+    def connection(protocol, algorithm, requested=False):
+        if protocol == 'ssh':
+            return command('ssh_connection', 'pqc-v2-ok\n',
+                           f'debug1: kex: algorithm: {algorithm}\nAuthenticated to lab\ndebug1: Exit status 0\n',
+                           ['-oStrictHostKeyChecking=yes', '-oBatchMode=yes'] +
+                           (['-oKexAlgorithms='+algorithm] if requested else []))
+        return command('tls_connection', 'HTTP/1.0 200 OK\n\nready\n',
+                       f'Protocol version: TLSv1.3\nVerification: OK\nNegotiated TLS1.3 group: {algorithm}\n',
+                       ['-verify_return_error', '-CAfile', '/lab/v2/server.pem', '-verify_hostname', 'lab.test'] +
+                       (['-groups', algorithm] if requested else []))
+
+    library_paths = ['/usr/lib/libssl.so.3', '/usr/lib/libcrypto.so.3']
+    owner_refs = {p: command('library_owner', f'libssl3:amd64: {p}\n', extra=[p]) for p in library_paths}
+    linkage = '\n'.join(f'lib{n}.so.3 => /usr/lib/lib{n}.so.3 (0x123)' for n in ('ssl', 'crypto'))
+    runtime = put(dict(schema=2, kind='runtime',
+                       binaries={b: dict(linkage=command('library_linkage', linkage, extra=[b]), owners=owner_refs)
+                                 for b in ('/usr/bin/openssl', '/usr/bin/ssh', '/usr/sbin/sshd', '/usr/sbin/nginx')},
+                       services={s: dict(maps=command('process_maps', '\n'.join(library_paths),
+                                                      extra=['/proc/123/maps']), owners=owner_refs)
+                                 for s in ('ssh', 'nginx')}))
+    for phase in 'ABCD':
+        algorithms = [C] if phase in 'AD' else [C, M]
+        default = algorithms[-1]
+        packages = record['transaction']['before' if phase in 'AD' else 'after']
+        inventory = command('inventory', ''.join(f'{n}\t{v}\tinstalled\n' for n, v in packages.items()))
+        config = put({'ssh': 'original' if phase in 'AB' else 'remediated', 'synthetic': True})
+        state = dict(schema=2, kind='state', phase=phase, configuration=config, inventory=inventory,
+                     ssh=dict(supported=command('ssh_supported', '\n'.join(algorithms)),
+                              effective=command('ssh_effective', 'kexalgorithms '+','.join(algorithms)),
+                              default=connection('ssh', default),
+                              forced={a: connection('ssh', a, True) for a in algorithms}),
+                     tls=dict(supported=command('tls_supported', X), default=connection('tls', X),
+                              forced={X: connection('tls', X, True)}),
+                     runtime=runtime)
+        record['states'][phase] = put(state)
+    return record, put, command
+
+
+class Measurements(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.record, self.put, self.command = measurements(self.root)
+
+    def store(self):
+        return Objects(self.root, self.record)
+
+    def alter(self, phase, callback):
+        data = self.store().json(self.record['states'][phase])
+        callback(data)
+        self.record['states'][phase] = self.put(data)
+
+    def test_collector_refuses_host(self):
+        with patch('v2.collect.subprocess.run') as run:
+            with self.assertRaises(RuntimeError):
+                Recorder('not-a-designated-guest')
+            run.assert_not_called()
+
+    def test_causal_package_improvement(self):
+        result = four_states(self.store())
+        self.assertEqual(result['outcomes'], dict(ssh='new_pqc_capability', tls='ordinary_maintenance'))
+        self.assertTrue(result['runtime_verified'])
+        self.assertTrue(self.record['synthetic'])
+
+    def test_configuration_equivalence(self):
+        c = self.store().json(self.record['states']['C'])
+        self.alter('D', lambda d: d.update(ssh=c['ssh']))
+        self.assertEqual(four_states(self.store())['outcomes']['ssh'], 'configuration_only')
+
+    def test_claimed_outcomes_rejected(self):
+        self.alter('A', lambda d: d.update(outcomes={'ssh': 'new_pqc_capability'}))
+        with self.assertRaises(ValueError):
+            four_states(self.store())
+
+    def test_missing_authentication(self):
+        self.alter('C', lambda d: d['ssh'].update(default=self.command('ssh_connection',
+                   'pqc-v2-ok\n', f'kex: algorithm: {M}\nExit status 0\n',
+                   ['-oStrictHostKeyChecking=yes', '-oBatchMode=yes'])))
+        with self.assertRaises(ValueError):
+            four_states(self.store())
+
+    def test_missing_tls_verification(self):
+        self.alter('C', lambda d: d['tls'].update(default=self.command('tls_connection',
+                   'HTTP/1.0 200 OK\n\nready\n', f'TLSv1.3\nPeer Temp Key: {X}\n')))
+        with self.assertRaises(ValueError):
+            four_states(self.store())
+
+    def test_wrong_inventory(self):
+        self.alter('C', lambda d: d.update(inventory=self.command('inventory',
+                   'openssh-client:amd64\t0\tinstalled\n')))
+        with self.assertRaises(ValueError):
+            four_states(self.store())
+
+    def test_wrong_configuration(self):
+        self.alter('D', lambda d: d.update(configuration=self.put({'different': True})))
+        with self.assertRaises(ValueError):
+            four_states(self.store())
+
+    def test_foreign_experiment(self):
+        key = self.store().json(self.record['states']['A'])['inventory']
+        receipt = self.store().json(key)
+        receipt['experiment'] = 'guest-'+'f'*32
+        self.alter('A', lambda d: d.update(inventory=self.put(receipt)))
+        with self.assertRaises(ValueError):
+            four_states(self.store())
+
+    def test_unexpected_command(self):
+        key = self.store().json(self.record['states']['A'])['inventory']
+        receipt = self.store().json(key)
+        receipt['argv'] = ['sh', '-c', 'echo spoofed']
+        self.alter('A', lambda d: d.update(inventory=self.put(receipt)))
+        with self.assertRaises(ValueError):
+            four_states(self.store())

@@ -1,6 +1,7 @@
 """Headless acceptance driver. No libvirt, tap, host SSH configuration or root."""
 import argparse
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -80,7 +81,10 @@ def image(distro, work, report):
     info = json.loads(run("qemu-img", "info", "--output=json", "-f", "qcow2", work/name, stdout=sp.PIPE).stdout)
     if "backing-filename" in info or info["virtual-size"] > 12 * 1024**3:
         raise ValueError("unexpected backing chain or image size")
-    report.update(image=name, digest=digests[0])
+    with (work/name).open("rb") as image_file:
+        image_sha256 = hashlib.file_digest(image_file, "sha256").hexdigest()
+    report.update(image=name, digest=digests[0], image_sha256=image_sha256,
+                  image_source=f"https://{host}/{name}")
     run("qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", name, "boot.img", "12G", cwd=work)
 
 
@@ -150,7 +154,11 @@ def exercise(g, args, distro, report, out):
     commit = run("git", "rev-parse", "HEAD", cwd=ROOT, stdout=sp.PIPE, text=True).stdout.strip()
     runid = os.environ.get("GITHUB_RUN_ID", "0")
     assert re.fullmatch("[a-f0-9]{40}", commit) and runid.isdecimal()
-    tree = run("git", "archive", commit, "linux", cwd=ROOT, stdout=sp.PIPE).stdout
+    paths = ["linux"]
+    if getattr(args, "collect_v2", False):
+        paths += ["tools/review/v2", "tools/review/inputs.py", "tools/compatibility/observations.py",
+                  "compatibility/evidence-v2.schema.json", "compatibility/distributions.json"]
+    tree = run("git", "archive", commit, *paths, cwd=ROOT, stdout=sp.PIPE).stdout
     g.remote("sudo mkdir /opt/pqc && sudo tar xf - -C /opt/pqc", input=tree)
     # Record the official image before installing instruments or services.
     g.remote("cd /opt/pqc && sudo ./linux/pqc-check.sh --json /opt/pqc/pre-provision.json --exit-zero",
@@ -179,6 +187,38 @@ def exercise(g, args, distro, report, out):
                 report.update(payload)
 
     phase("setup")
+    if getattr(args, "collect_v2", False):
+        # No API credentials or imported code are forwarded to the guest.
+        sys.path.insert(0, str(ROOT / "tools/review"))
+        from v2.provenance import code_identity
+        from v2.bundle import Bundle
+        from v2.protocol import canonical
+        code = code_identity(commit)
+        job = os.environ["PQC_JOB_ID"]
+        attempt = os.environ["GITHUB_RUN_ATTEMPT"]
+        command = ("cd /opt/pqc && sudo env PYTHONPATH=tools/review python3 -B -m v2.collect "
+                   f"--experiment {g.work.name} --commit {commit} --run {runid} --job {job} "
+                   f"--attempt {attempt} --code {code} --execution {report['acceleration']} "
+                   f"--image-source {report['image_source']} --image-sha256 {report['image_sha256']}")
+        g.remote(command, timeout=900)
+        payload = g.remote("sudo cat /opt/pqc/v2-control.zip", stdout=sp.PIPE).stdout
+        if len(payload) > 64*1024**2:
+            raise ValueError("v2 control exceeds output budget")
+        archive_path = out / "v2-control.zip"
+        archive_path.write_bytes(payload)
+        bundle = Bundle(archive_path)
+        try:
+            bundle.verify_all()
+            target = out / "v2"
+            target.mkdir()
+            (target / "objects").mkdir()
+            (target / "manifest.json").write_bytes(canonical(bundle.manifest))
+            for key in sorted(bundle.manifest["artifacts"]):
+                (target / "objects" / key).write_bytes(bundle.read(key))
+        finally:
+            bundle.close()
+        archive_path.unlink()
+        report["v2_control"] = "fresh raw original-configuration controls; no transaction or acceptance qualification"
     if args.scenario == "smoke":
         report["status"] = "PASSED"
         return
@@ -281,6 +321,7 @@ def main():
     mode.add_argument("--all", action="store_true")
     mode.add_argument("--distro", choices=IMAGES)
     parser.add_argument("--keep-failed", action="store_true")
+    parser.add_argument("--collect-v2", action="store_true", help="fresh raw controls in the disposable Actions guest")
     parser.add_argument("--scenario", choices=["smoke", "full", "migration", "recovery"], default="full")
     args = parser.parse_args()
     if STATE.is_symlink():
@@ -289,6 +330,9 @@ def main():
         for path in STATE.glob("guest-*"):
             remove(path)
         return
+    if args.collect_v2 and not all(re.fullmatch('[1-9][0-9]{0,19}', os.getenv(k, ''))
+                                  for k in ('GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'PQC_JOB_ID')):
+        parser.error("v2 collection requires independently identified Actions run, attempt and job")
     accel = backend()
     missing = [cmd for cmd in TOOLS + ["sha256sum", "sha512sum", "git"] if not shutil.which(cmd)]
     if sp.run([sys.executable, "-c", "import jsonschema"], stderr=sp.DEVNULL).returncode:

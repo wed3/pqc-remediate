@@ -14,6 +14,7 @@ from inputs import decode, read_file
 from v2.protocol import Objects, ROOT, canonical, digest
 from v2 import origin
 from v2.bundle import Bundle
+from v2.measurements import four_states
 
 GAPS = (
     'independent GitHub artifact, workflow, attempt and job provenance',
@@ -42,7 +43,17 @@ def review(record, objects, now, signers=()):
         result['checks']['content_provenance'] = 'unverified'
         result['expires'] = identity['expires']
         result['expires_in_seconds'] = identity['expires'] - now
+        result['expiration'] = ('expired' if identity['expires'] <= now else
+                                'upcoming' if identity['expires'] <= now+7*86400 else 'current')
         result['gaps'] = list(GAPS)
+        try:
+            measured = four_states(store)
+            result['outcomes'] = measured['outcomes']
+            result['checks']['measurements'] = 'recomputed_from_untrusted_command_records'
+            result['checks']['runtime'] = measured['runtimes']
+        except (ValueError, KeyError, TypeError, OSError, UnicodeError):
+            result['checks']['measurements'] = 'missing_or_invalid_raw_records'
+            result['gaps'].append('raw command/state/runtime proof did not validate')
         if record['synthetic']:
             result['gaps'].insert(0, 'synthetic evidence is test-only and cannot be promoted')
         if identity['expires'] <= now:

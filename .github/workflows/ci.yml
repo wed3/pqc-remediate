@@ -27,6 +27,12 @@ jobs:
           python3 -m pip install jsonschema==4.23.0
           bash linux/tests/offline.sh 2>&1 | tee /tmp/tests.log
         shell: bash
+      - name: Validate workflow syntax with pinned actionlint source
+        run: go run github.com/rhysd/actionlint/cmd/actionlint@03d0035246f3e81f36aed592ffb4bebf33a03106
+      - name: Test explicit client file in disposable Ubuntu
+        run: |
+          docker run --rm --mount type=bind,source="$PWD",target=/src,readonly ubuntu:22.04 \
+            bash /src/linux/tests/integration/preference.sh
       - if: always()
         run: |
           echo '### Offline checks' >> "$GITHUB_STEP_SUMMARY"

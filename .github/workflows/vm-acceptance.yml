@@ -10,6 +10,10 @@ on:
         type: choice
         options: [smoke, full, migration, recovery]
         default: smoke
+      collect_v2:
+        description: Collect fresh raw v2 controls (no transaction or promotion)
+        type: boolean
+        default: false
   push:
     branches: [feature/compatibility-discovery, feature/compatibility-testing, feature/evidence-review, feature/evidence-v2]
     paths:
@@ -27,6 +31,9 @@ concurrency:
 jobs:
   virtual:
     timeout-minutes: 80
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -42,16 +49,38 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-system-x86 qemu-utils xorriso python3-jsonschema
           if test -c /dev/kvm; then sudo setfacl -m "u:$(id -un):rw" /dev/kvm; fi
           PATH="/usr/bin:$PATH" linux/tests/vm/run.sh --check-host
+      - name: Identify this matrix job for raw controls
+        id: identity
+        if: inputs.collect_v2 || (github.event_name == 'push' && github.ref_name == 'feature/evidence-v2')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISTRO: ${{ matrix.distro }}
+        run: |
+          job=$(gh api "repos/wed3/pqc-remediate/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" |
+            jq -er --arg name "virtual ($DISTRO)" '.jobs[] | select(.name == $name) | .id')
+          [[ $job =~ ^[1-9][0-9]{0,19}$ ]]
+          echo "job=$job" >> "$GITHUB_OUTPUT"
       - id: vm
         env:
           DISTRO: ${{ matrix.distro }}
           SCENARIO: ${{ inputs.scenario || 'full' }}
+          COLLECT_V2: ${{ inputs.collect_v2 || (github.event_name == 'push' && github.ref_name == 'feature/evidence-v2') }}
+          PQC_JOB_ID: ${{ steps.identity.outputs.job }}
         run: |
           export PATH="/usr/bin:$PATH"
-          linux/tests/vm/run.sh --distro "$DISTRO" --scenario "$SCENARIO"
+          args=(--distro "$DISTRO" --scenario "$SCENARIO")
+          if [[ $COLLECT_V2 == true ]]; then args+=(--collect-v2); fi
+          linux/tests/vm/run.sh "${args[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && steps.vm.outputs.reports
         with:
           name: vm-${{ matrix.distro }}
           path: ${{ steps.vm.outputs.reports }}
+          retention-days: 10
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success() && steps.identity.outputs.job
+        with:
+          name: evidence-v2-${{ matrix.distro }}
+          path: ${{ steps.vm.outputs.reports }}/v2/
+          if-no-files-found: error
           retention-days: 10

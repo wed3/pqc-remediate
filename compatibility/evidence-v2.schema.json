@@ -233,7 +233,8 @@
         "workflow": {
           "enum": [
             ".github/workflows/compatibility-testing.yml",
-            ".github/workflows/evidence-reproduction.yml"
+            ".github/workflows/evidence-reproduction.yml",
+            ".github/workflows/vm-acceptance.yml"
           ]
         }
       },

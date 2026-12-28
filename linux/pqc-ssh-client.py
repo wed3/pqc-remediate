@@ -173,7 +173,8 @@ def deploy(result, output):
         got = effective(result['destination'], candidate)
         expected = dict(result['original'], kexalgorithms=[','.join(result['proposed'])])
         if got != expected:
-            raise ValueError('effective settings changed outside the requested preference')
+            changed = sorted(k for k in got.keys() | expected.keys() if got.get(k) != expected.get(k))
+            raise ValueError('effective settings changed outside the requested preference: '+','.join(changed))
         control = 'pqc-unrelated.invalid'
         if effective(control, candidate) != effective(control):
             raise ValueError('unrelated destination configuration changed')
@@ -222,8 +223,12 @@ def main():
         # Configuration file contents and host/user effective settings are not logs.
         print(json.dumps({k: v for k, v in result.items() if k not in ('original', 'content', 'configuration', 'policy_paths')},
                          sort_keys=True, indent=2))
-    except (ValueError, OSError, UnicodeError, subprocess.SubprocessError):
-        parser.exit(2, 'Report-only: policy, configuration, validation or authorization prevented this operation.\n')
+    except UnicodeError:
+        parser.exit(2, 'Report-only: configuration encoding is unsupported.\n')
+    except ValueError as exc:
+        parser.exit(2, 'Report-only: '+str(exc)+'.\n')
+    except (OSError, subprocess.SubprocessError):
+        parser.exit(2, 'Report-only: configuration access or SSH validation failed.\n')
 
 
 if __name__ == '__main__':
