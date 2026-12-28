@@ -62,8 +62,12 @@ def validate(record):
     # Removal and installation of previously absent packages need separate policy.
     if tx['before'].keys() != tx['after'].keys():
         raise ValueError('new or removed packages are not eligible')
-    for archive in archives:
-        if (archive['version'] != tx['after'][archive['package']]
+    baseline = tx['baseline_archives']
+    if (len({a['package'] for a in baseline}) != len(baseline)
+            or {a['package'] for a in baseline} != changed):
+        raise ValueError('baseline archive closure missing')
+    for archive, inventory in [(a, tx['after']) for a in archives] + [(a, tx['before']) for a in baseline]:
+        if (archive['version'] != inventory[archive['package']]
                 or archive['repository'] not in record['repositories']):
             raise ValueError('archive transaction or repository mismatch')
         if record['artifacts'].get(archive['sha256'], {}).get('size') != archive['size']:
@@ -71,7 +75,7 @@ def validate(record):
     refs = [env['configuration'], *record['states'].values(),
             *record['acceptance'].values(), *record['repositories'],
             *(tx[k] for k in ('resolver', 'actual', 'runtime'))]
-    for archive in archives:
+    for archive in archives + baseline:
         refs.extend(archive[k] for k in ('sha256', 'index', 'repository'))
     if not set(refs) <= record['artifacts'].keys():
         raise ValueError('missing supporting object declaration')

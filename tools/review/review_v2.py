@@ -6,12 +6,14 @@ import json
 from pathlib import Path
 import subprocess
 import time
+import zipfile
 
 import jsonschema
 
 from inputs import decode, read_file
 from v2.protocol import Objects, ROOT, canonical, digest
 from v2 import origin
+from v2.bundle import Bundle
 
 GAPS = (
     'independent GitHub artifact, workflow, attempt and job provenance',
@@ -31,7 +33,7 @@ def review(record, objects, now, signers=()):
                   production_authorized=False, writer_enabled=False, proposals=[], gaps=[],
                   checks={}, synthetic=record.get('synthetic') is True)
     try:
-        store = Objects(objects, record)
+        store = objects if isinstance(objects, Objects) else Objects(objects, record)
         store.verify_all()
         identity = record['identity']
         if now < identity['completed']:
@@ -66,26 +68,42 @@ def review(record, objects, now, signers=()):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--manifest', required=True, type=Path)
-    parser.add_argument('--objects', required=True, type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--manifest', type=Path)
+    source.add_argument('--bundle', type=Path, help='bounded ZIP containing manifest.json and objects/SHA256')
+    parser.add_argument('--objects', type=Path)
+    parser.add_argument('--verify-github', action='store_true')
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--now', type=int, default=None)
     parser.add_argument('--signer', action='append', default=[],
                         help='reviewer-trusted primary distribution signing fingerprint; never import from evidence')
     args = parser.parse_args()
     try:
-        paths = [p.absolute() for p in (args.manifest, args.objects, args.output)]
+        if bool(args.manifest) != bool(args.objects):
+            raise ValueError('manifest and objects must be supplied together')
+        paths = [p.absolute() for p in (args.manifest, args.objects, args.bundle, args.output) if p is not None]
         if any(p.is_symlink() for path in paths for p in (path, *path.parents)):
             raise ValueError('symlink path')
-        if any(args.output.absolute() == p or p in args.output.absolute().parents for p in paths[:2]):
+        if any(args.output.absolute() == p or p in args.output.absolute().parents for p in paths[:-1]):
             raise ValueError('input/output overlap')
-        record = decode(read_file(args.manifest, 2*1024**2))
+        bundle = Bundle(args.bundle) if args.bundle else None
+        record = bundle.manifest if bundle else decode(read_file(args.manifest, 2*1024**2))
         if not isinstance(record, dict):
             raise ValueError('manifest must be an object')
-        result = review(record, args.objects, int(time.time()) if args.now is None else args.now, args.signer)
+        result = review(record, bundle if bundle else args.objects,
+                        int(time.time()) if args.now is None else args.now, args.signer)
+        if args.verify_github:
+            if bundle is None:
+                raise ValueError('GitHub provenance requires the original immutable ZIP')
+            from v2.provenance import check
+            missing = check(record, bundle.archive)
+            result['checks']['github_provenance'] = 'verified' if not missing else 'unverified'
+            result['gaps'].extend(missing)
+        if bundle:
+            bundle.close()
         with args.output.open('xb') as stream:
             stream.write(canonical(result) + b'\n')
-    except (ValueError, OSError, RecursionError):
+    except (ValueError, OSError, KeyError, TypeError, RecursionError, zipfile.BadZipFile, jsonschema.ValidationError):
         parser.exit(2, 'v2 input or output rejected\n')
 
 

@@ -103,7 +103,8 @@ def verify_archives(objects, repositories, policy, now):
     day = dt.datetime.fromtimestamp(now, dt.timezone.utc).date().isoformat()
     results = []
     parsed = {}
-    for archive in tx['archives']:
+    for phase, archive in ([('candidate', a) for a in tx['archives']]
+                           + [('baseline', a) for a in tx['baseline_archives']]):
         repo = by_repo[archive['repository']]
         index = repo['indexes'][archive['index']]
         name, arch = archive['package'].rsplit(':', 1)
@@ -129,7 +130,7 @@ def verify_archives(objects, repositories, policy, now):
         # Unknown resolver dependencies remain blocked; a signature is insufficient.
         support = assess_support(policy, env['distro'], env['release'], env['architecture'],
                                  repo['suite'], 'main', family or '', name, day) if family else {'eligible': False}
-        results.append(dict(package=archive['package'], sha256=archive['sha256'],
+        results.append(dict(phase=phase, package=archive['package'], sha256=archive['sha256'],
                             historical_valid=True, current_metadata=repo['current_valid'],
                             lifecycle_eligible=support['eligible']))
     return results

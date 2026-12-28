@@ -362,6 +362,51 @@
           "type": "array",
           "uniqueItems": true
         },
+        "baseline_archives": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "package": {
+                "maxLength": 240,
+                "minLength": 1,
+                "type": "string"
+              },
+              "repository": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "size": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 240,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "package",
+              "version",
+              "sha256",
+              "size",
+              "index",
+              "repository"
+            ],
+            "type": "object"
+          },
+          "maxItems": 256,
+          "type": "array",
+          "uniqueItems": true
+        },
         "before": {
           "$ref": "#/$defs/inventory"
         },
@@ -378,7 +423,8 @@
         "archives",
         "resolver",
         "actual",
-        "runtime"
+        "runtime",
+        "baseline_archives"
       ],
       "type": "object"
     }

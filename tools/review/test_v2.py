@@ -3,6 +3,8 @@
 import copy
 import hashlib
 import json
+import stat
+import zipfile
 from pathlib import Path
 import tempfile
 import unittest
@@ -13,6 +15,7 @@ import jsonschema
 from v2.protocol import Objects, canonical, digest, validate, ROOT
 from v2.origin import signed_release, verify_repository, verify_archives
 from review_v2 import review
+from v2.bundle import Bundle
 
 NOW = 1798329600
 POLICY = json.loads((ROOT / 'compatibility/distributions.json').read_text())
@@ -30,8 +33,11 @@ def fixture(directory):
     state = put({'synthetic': True, 'not_verified': True})
     signed = put(b'SYNTHETIC UNSIGNED INRELEASE', 'application/vnd.debian.inrelease')
     deb = put(b'SYNTHETIC NOT A DEB', 'application/vnd.debian.binary-package')
+    baseline_deb = put(b'SYNTHETIC BASELINE NOT A DEB', 'application/vnd.debian.binary-package')
     index = put(('Package: openssh-client\nVersion: 2\nArchitecture: amd64\nSource: openssh\n'
-                 f'SHA256: {deb}\nSize: {artifacts[deb]["size"]}\nFilename: pool/test.deb\n').encode(),
+                 f'SHA256: {deb}\nSize: {artifacts[deb]["size"]}\nFilename: pool/test.deb\n\n'
+                 'Package: openssh-client\nVersion: 1\nArchitecture: amd64\nSource: openssh\n'
+                 f'SHA256: {baseline_deb}\nSize: {artifacts[baseline_deb]["size"]}\nFilename: pool/baseline.deb\n').encode(),
                 'application/vnd.debian.packages')
     repo = put(dict(url='https://archive.ubuntu.com/ubuntu', suite='noble-updates',
                     component='main', inrelease=signed, indexes={'main/binary-amd64/Packages': index}))
@@ -48,6 +54,9 @@ def fixture(directory):
                   transaction=dict(before=inventory, after=dict(inventory, **{'openssh-client:amd64': '2'}),
                                    archives=[dict(package='openssh-client:amd64', version='2', sha256=deb,
                                                   size=artifacts[deb]['size'], index=index, repository=repo)],
+                                   baseline_archives=[dict(package='openssh-client:amd64', version='1',
+                                                          sha256=baseline_deb, size=artifacts[baseline_deb]['size'],
+                                                          index=index, repository=repo)],
                                    resolver=state, actual=state, runtime=state),
                   states={s: state for s in 'ABCD'},
                   acceptance={s: state for s in ['pre_health', 'post_health', 'continuity',
@@ -231,6 +240,133 @@ class Protocol(unittest.TestCase):
         self.record['transaction']['after'][archive['package']] = '3'
         with self.assertRaises(ValueError):
             verify_archives(Objects(self.root, self.record), [repo], POLICY, NOW)
+
+
+
+
+class Bundles(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.record, _ = fixture(self.root)
+        self.path = self.root / '1.zip'
+
+    def bundle(self, extra=(), omit=(), compression=zipfile.ZIP_STORED):
+        with zipfile.ZipFile(self.path, 'w', compression=compression) as z:
+            z.writestr('manifest.json', canonical(self.record))
+            for key in self.record['artifacts']:
+                if key not in omit:
+                    z.writestr('objects/'+key, (self.root / key).read_bytes())
+            for name, data in extra:
+                z.writestr(name, data)
+        return Bundle(self.path)
+
+    def test_valid_bundle(self):
+        bundle = self.bundle()
+        self.addCleanup(bundle.close)
+        bundle.verify_all()
+        self.assertEqual(bundle.manifest, self.record)
+        self.assertEqual(bundle.archive['name'], '1.zip')
+        self.assertEqual(review(self.record, bundle, NOW)['state'], 'incomplete_evidence')
+
+    def test_traversal_and_unexpected_names(self):
+        for name in ('../escape', '/absolute', 'objects/../escape', 'private-key', 'objects/'+'g'*64):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                self.bundle([(name, b'data')])
+
+    def test_missing_object(self):
+        with self.assertRaises(ValueError):
+            self.bundle(omit=[self.record['states']['A']])
+
+    def test_duplicate_member(self):
+        with self.assertRaises(ValueError):
+            self.bundle([('manifest.json', canonical(self.record))])
+
+    def test_unexpected_object(self):
+        with self.assertRaises(ValueError):
+            self.bundle([('objects/'+'f'*64, b'data')])
+
+    def test_symlink_member(self):
+        link = zipfile.ZipInfo('objects/'+'f'*64)
+        link.create_system = 3
+        link.external_attr = (stat.S_IFLNK | 0o777) << 16
+        with self.assertRaises(ValueError):
+            self.bundle([(link, b'/etc/passwd')])
+
+    def test_bomb(self):
+        self.record['artifacts'][hashlib.sha256(b'x'*1000000).hexdigest()] = dict(size=1000000, media='text/plain')
+        key = hashlib.sha256(b'x'*1000000).hexdigest()
+        (self.root / key).write_bytes(b'x'*1000000)
+        with self.assertRaises(ValueError):
+            self.bundle(compression=zipfile.ZIP_DEFLATED)
+
+    def test_wrong_object_bytes(self):
+        (self.root / self.record['states']['A']).write_bytes(b'corrupted')
+        bundle = self.bundle()
+        self.addCleanup(bundle.close)
+        with self.assertRaises(ValueError):
+            bundle.verify_all()
+
+    def test_unsupported_compression(self):
+        with self.assertRaises(ValueError):
+            self.bundle(compression=zipfile.ZIP_BZIP2)
+
+    def test_bundle_symlink(self):
+        bundle = self.bundle()
+        bundle.close()
+        link = self.root / 'link.zip'
+        link.symlink_to(self.path)
+        with self.assertRaises(ValueError):
+            Bundle(link)
+
+
+class SignedOrigin(unittest.TestCase):
+    """Real gpgv integration with an ephemeral synthetic key, never a trusted key."""
+
+    @classmethod
+    def setUpClass(cls):
+        import subprocess
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(cls.temp.cleanup)
+        cls.root = Path(cls.temp.name)
+        cls.home = cls.root / 'gnupg'
+        cls.home.mkdir(mode=0o700)
+        base = ['gpg', '--batch', '--homedir', str(cls.home)]
+        generated = subprocess.run(base + ['--pinentry-mode', 'loopback', '--passphrase', '',
+                              '--quick-generate-key', 'Synthetic fixture <fixture@example.invalid>',
+                              'ed25519', 'sign', '0'], capture_output=True, timeout=25)
+        if generated.returncode:
+            import os
+            if b'No agent running' in generated.stderr and not os.environ.get('CI'):
+                raise unittest.SkipTest('gpg-agent unavailable in local sandbox; required in CI')
+            generated.check_returncode()
+        listing = subprocess.check_output(base + ['--with-colons', '--list-keys'], text=True,
+                                          stderr=subprocess.DEVNULL, timeout=10)
+        cls.fingerprint = next(line.split(':')[9] for line in listing.splitlines()
+                               if line.startswith('fpr:'))
+        cls.keyring = cls.root / 'synthetic-keyring.gpg'
+        cls.keyring.write_bytes(subprocess.check_output(base + ['--export'], timeout=10))
+        release = cls.root / 'Release'
+        release.write_text('Origin: Synthetic\nSuite: synthetic\n')
+        cls.inrelease = cls.root / 'InRelease'
+        subprocess.run(base + ['--armor', '--output', str(cls.inrelease), '--clearsign', str(release)],
+                       check=True, capture_output=True, timeout=15)
+
+    def test_real_signed_release(self):
+        meta, signers = signed_release(self.inrelease.read_bytes(), self.keyring, [self.fingerprint])
+        self.assertEqual(meta, {'Origin': 'Synthetic', 'Suite': 'synthetic'})
+        self.assertEqual(signers, [self.fingerprint])
+
+    def test_wrong_signing_identity(self):
+        with self.assertRaises(ValueError):
+            signed_release(self.inrelease.read_bytes(), self.keyring, ['A'*40])
+
+    def test_modified_signed_metadata(self):
+        import subprocess
+        modified = self.inrelease.read_bytes().replace(b'Origin: Synthetic', b'Origin: Modified')
+        with self.assertRaises(subprocess.CalledProcessError):
+            signed_release(modified, self.keyring, [self.fingerprint])
 
 
 if __name__ == '__main__':
