@@ -15,7 +15,7 @@ import subprocess
 import time
 import zipfile
 
-from .protocol import ROOT, canonical, digest, validate
+from .protocol import ROOT, canonical, digest, validate, MAX_OBJECT, MAX_TOTAL
 from .measurements import COMMANDS
 
 
@@ -31,11 +31,16 @@ class Recorder:
 
     def put(self, value):
         data = canonical(value)
+        return self.put_bytes(data, 'application/json')
+
+    def put_bytes(self, data, media):
         key = hashlib.sha256(data).hexdigest()
-        if len(data) > 2*1024**2 or len(self.objects) >= 250:
+        limit = 2*1024**2 if media == 'application/json' else MAX_OBJECT
+        if (not data or len(data) > limit or key not in self.objects
+                and (len(self.objects) >= 250 or sum(len(x) for x in self.objects.values())+len(data) > MAX_TOTAL)):
             raise ValueError('measurement budget exceeded')
         self.objects[key] = data
-        self.artifacts[key] = dict(size=len(data), media='application/json')
+        self.artifacts[key] = dict(size=len(data), media=media)
         return key
 
     def run(self, operation, extra=(), input_text=''):

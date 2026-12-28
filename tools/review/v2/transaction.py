@@ -14,17 +14,8 @@ sys.path.insert(0, str(ROOT / 'tools/discovery'))
 from candidates import newer
 
 
-def verify(objects):
-    record = objects.manifest
-    tx = record['transaction']
-    expected = {a['package']: a['version'] for a in tx['archives']}
-    if not expected:
-        raise ValueError('no package transaction to qualify')
-    resolver = command(objects, tx['resolver'], 'resolver')
-    args = [*COMMANDS['resolver'], *(n+'='+expected[n] for n in sorted(tx['requested']))]
-    if resolver['argv'] != args:
-        raise ValueError('independent resolver command does not bind exact targets')
-    text = resolver['stdout']
+def changes(text, before_inventory, allowed_architecture):
+    """Parse an executed simulation without presupposing its dependency closure."""
     if re.search(r'(?m)^\s*(?:Remv|Purg)\s', text):
         raise ValueError('resolver removed packages')
     found = {}
@@ -37,17 +28,31 @@ def verify(objects):
         name, arch, before, after, index_arch = match.groups()
         architecture = arch or index_arch
         package = name+':'+architecture
-        if (package in found or architecture not in (record['environment']['architecture'], 'all')
-                or index_arch != architecture or tx['before'].get(package) != before):
+        if (package in found or architecture not in (allowed_architecture, 'all')
+                or index_arch != architecture or before_inventory.get(package) != before):
             raise ValueError('resolver architecture, duplicate or starting version mismatch')
         found[package] = after
-    if found != expected:
-        raise ValueError('independent resolver dependency closure differs')
     for package, version in found.items():
         # Established distribution version ordering. Missing dpkg is a blocker on
         # CachyOS; run this verifier in a disposable Debian/Ubuntu environment.
-        if not newer(version, tx['before'][package]):
+        if not newer(version, before_inventory[package]):
             raise ValueError('transaction is not an upgrade')
+    return found
+
+
+def verify(objects):
+    record = objects.manifest
+    tx = record['transaction']
+    expected = {a['package']: a['version'] for a in tx['archives']}
+    if not expected:
+        raise ValueError('no package transaction to qualify')
+    resolver = command(objects, tx['resolver'], 'resolver')
+    args = [*COMMANDS['resolver'], *(n+'='+expected[n] for n in sorted(tx['requested']))]
+    if resolver['argv'] != args:
+        raise ValueError('independent resolver command does not bind exact targets')
+    found = changes(resolver['stdout'], tx['before'], record['environment']['architecture'])
+    if found != expected:
+        raise ValueError('independent resolver dependency closure differs')
     actual = objects.json(tx['actual'])
     if set(actual) != {'schema', 'kind', 'before', 'after'} or actual['schema'] != 2 or actual['kind'] != 'installed_transaction':
         raise ValueError('actual transaction proof missing')
