@@ -18,10 +18,10 @@ from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
 
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'linux/tests'))
 from test_planner import Cache, package, SOURCE, SCRIPT
 
-ROOT = SCRIPT.parents[1]
-sys.path.insert(0, str(ROOT / 'tools/review'))
 from test_v2_measurements import measurements
 from v2.protocol import Objects
 from v2.measurements import four_states
