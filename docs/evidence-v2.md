@@ -255,6 +255,24 @@ under administrative retirement. Every restriction is retained separately from
 the historical review state. These files contain no approval action. No set
 review can extend evidence expiry or emit production authorization or proposals.
 
+The Evidence review workflow runs a separate v2 read-only job on its existing
+schedule and after successful main VM acceptance runs. Manual `v2_run` selects a
+particular raw v2 run and skips the legacy job. Without a selection the v2 job
+checks the ten most recent successful main VM runs and explicitly reports if
+none has raw observations. It never substitutes legacy observations. Fixed-name
+artifacts are acquired as opaque bytes and verified against independent API size
+and digest metadata before the bounded reviewer opens them. Source/run/job/ref
+provenance is checked separately. Feature artifacts remain development data.
+
+An optional repository variable `PQC_REVIEW_SIGNERS` contains independently
+reviewed primary distribution signing fingerprints, separated by whitespace.
+An empty variable leaves origin verification missing. Neither artifacts nor
+discovery output can populate it. The workflow has only read permissions, checks
+out its own workflow source and emits consolidated states and an acquisition
+receipt. It does not install evidence, execute candidates, launch reproduction,
+create PRs or distribute a compatibility database. These later lifecycle steps
+remain outstanding.
+
 Synthetic tests exercise that parser and reproduction matching. Candidate guest
 execution and collection of these resolver records are still outstanding; supplied
 raw transcripts remain untrusted until their provenance is verified. Controls

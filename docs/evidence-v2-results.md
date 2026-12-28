@@ -6,6 +6,25 @@ The [protocol document](evidence-v2.md) lists the missing implementations and tr
 assumptions. The production bundle, schema and standalone authorization logic
 remain unchanged.
 
+The previously pending full Ubuntu 22.04 VM run
+[52214284320](https://github.com/wed3/pqc-remediate/actions/runs/52214284320)
+at `94d86689ad8f52b59cba7f09d722c2afd17a0c96` completed successfully with
+`EXPECTED_UNSUPPORTED`. Both returned artifact ZIP digests matched the independent
+API metadata. Its 157-object v2 artifact recomputes SSH `already_capable` and TLS
+`ordinary_maintenance`, with `incomplete_evidence` and zero proposals or
+authorizations. It provides no candidate package installation acceptance.
+
+The Linux-only APT container test-placement regression was fixed at `0af72c6` by
+moving the cross-component synthetic consumer contract into the review suite.
+[APT integration 52345879950](https://github.com/wed3/pqc-remediate/actions/runs/52345879950)
+and [CI 52345879891](https://github.com/wed3/pqc-remediate/actions/runs/52345879891)
+passed. The subsequent provisioning verifier checkpoint `ba62e39` also passed
+[APT integration 52346719362](https://github.com/wed3/pqc-remediate/actions/runs/52346719362)
+and [CI 52346719472](https://github.com/wed3/pqc-remediate/actions/runs/52346719472):
+287 tests (Linux 82, discovery 12, compatibility 26, review 167), including the
+real signed complete provisioning chain and signature creation-time regression.
+These component checks do not establish complete Phase 2D acceptance.
+
 | Measurement | Source implementation | Run |
 |---|---|---|
 | Signed discovery, ten platform combinations | `48d91de7a81eb0355d4a86824613fa11ecaa1ea9` | [52206557433](https://github.com/wed3/pqc-remediate/actions/runs/52206557433) |

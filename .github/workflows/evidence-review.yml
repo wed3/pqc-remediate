@@ -5,13 +5,16 @@ on:
       run:
         description: Successful compatibility run ID (empty selects latest main run)
         type: string
+      v2_run:
+        description: Raw v2 source run ID (when set, review v2 only; otherwise also inspect recent main VM runs)
+        type: string
   push:
     branches: [feature/evidence-review]
     paths: ['tools/review/**', '.github/workflows/evidence-review.yml']
   schedule:
     - cron: '43 8 * * 3'
   workflow_run:
-    workflows: [Compatibility testing]
+    workflows: [Compatibility testing, VM acceptance]
     types: [completed]
 permissions:
   contents: read
@@ -22,6 +25,8 @@ jobs:
   review:
     if: >-
       github.repository == 'wed3/pqc-remediate' &&
+      (github.event_name != 'workflow_dispatch' || inputs.v2_run == '') &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.name == 'Compatibility testing') &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_branch == 'main' &&
@@ -88,5 +93,85 @@ jobs:
             verified-review/
             staged/
             unavailable/
+          retention-days: 14
+          if-no-files-found: warn
+  review-v2:
+    if: >-
+      github.repository == 'wed3/pqc-remediate' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Prepare read-only v2 reviewer
+        run: |
+          python3 -m venv /tmp/reviewer-v2
+          /tmp/reviewer-v2/bin/pip install jsonschema==4.23.0
+      - name: Acquire opaque raw v2 archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.v2_run || (github.event.workflow_run.name == 'VM acceptance' && github.event.workflow_run.id) || '' }}
+        run: |
+          args=()
+          if [[ -n $SOURCE_RUN ]]; then args+=(--run "$SOURCE_RUN"); fi
+          /tmp/reviewer-v2/bin/python -B tools/review/fetch_v2.py --output archives-v2 "${args[@]}"
+      - name: Recompute v2 reviews and independently check provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Independently maintained reviewer fingerprints; never artifact input.
+          REVIEW_SIGNERS: ${{ vars.PQC_REVIEW_SIGNERS }}
+        run: |
+          shopt -s nullglob
+          bundles=(archives-v2/*.zip)
+          if (( ${#bundles[@]} )); then
+            args=()
+            for bundle in "${bundles[@]}"; do args+=(--bundle "$bundle"); done
+            for signer in $REVIEW_SIGNERS; do
+              [[ $signer =~ ^([A-F0-9]{40}|[A-F0-9]{64})$ ]] || exit 2
+              args+=(--signer "$signer")
+            done
+            /tmp/reviewer-v2/bin/python -B tools/review/review_v2_set.py "${args[@]}" --verify-github --output review-v2.json
+          fi
+      - name: Summarize v2 lifecycle without imported text
+        run: |
+          python3 - <<'PYREPORT'
+          import json, os
+          from pathlib import Path
+          result = Path('review-v2.json')
+          if result.exists():
+              report = json.loads(result.read_text())
+              message = 'V2 review states: ' + json.dumps(report['counts'], sort_keys=True)
+          else:
+              message = 'No raw v2 observations found in the ten most recent successful main VM runs.'
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as stream:
+              stream.write('### V2 read-only review\n\n' + message + '\n\nZero production authorizations or proposals.\n')
+          PYREPORT
+      - name: Record unavailable v2 review
+        if: failure()
+        run: |
+          python3 - <<'PYREPORT'
+          import json
+          from pathlib import Path
+          Path('v2-unavailable.json').write_text(json.dumps(dict(schema=2, status='review_unavailable',
+              production_authorized=False, proposals=[], observations=[]))+'\n')
+          PYREPORT
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: evidence-v2-review-dry-run
+          path: |
+            archives-v2/acquisition.json
+            review-v2.json
+            v2-unavailable.json
           retention-days: 14
           if-no-files-found: warn
