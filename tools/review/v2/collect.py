@@ -105,7 +105,7 @@ class Recorder:
         def ssh(algorithm=None):
             return self.run('ssh_connection', base + (['-oKexAlgorithms='+algorithm] if algorithm else [])
                             + ['tester@127.0.0.1', "printf 'pqc-v2-ok\\n'"])
-        tls_base = ['-brief', '-connect', '127.0.0.1:8443', '-tls1_3', '-verify_return_error',
+        tls_base = ['-brief', '-ign_eof', '-connect', '127.0.0.1:8443', '-tls1_3', '-verify_return_error',
                     '-verify_hostname', 'localhost', '-CAfile', '/root/lab.pem']
         def tls(group=None):
             return self.run('tls_connection', tls_base + (['-groups', group] if group else []),
