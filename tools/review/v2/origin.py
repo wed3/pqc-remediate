@@ -23,7 +23,7 @@ from lifecycle import assess_support
 
 def signed_release(data, keyring, fingerprints, measured=None):
     """Use gpgv with an explicit distribution keyring and signer allowlist."""
-    if not fingerprints or any(not re.fullmatch(r'[A-F0-9]{40,64}', x) for x in fingerprints):
+    if not fingerprints or any(not re.fullmatch(r'(?:[A-F0-9]{40}|[A-F0-9]{64})', x) for x in fingerprints):
         raise ValueError('independently reviewed signing identities required')
     keyring = Path(keyring)
     if not keyring.is_absolute() or not keyring.is_file():

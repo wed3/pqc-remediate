@@ -5,6 +5,7 @@ import argparse
 from contextlib import ExitStack
 import json
 from pathlib import Path
+import subprocess
 import time
 import zipfile
 
@@ -40,9 +41,13 @@ def main():
         policy = digest(json.loads((ROOT/'compatibility/distributions.json').read_text()))
         with ExitStack() as stack:
             entries = []
+            expanded = 0
             for path in args.bundle:
                 bundle = Bundle(path)
                 stack.callback(bundle.close)
+                expanded += sum(v['size'] for v in bundle.manifest['artifacts'].values())
+                if expanded > MAX_TOTAL:
+                    raise ValueError('collection expansion budget exceeded')
                 result = review(bundle.manifest, bundle, now, args.signer)
                 if args.verify_github:
                     from v2.provenance import check
@@ -52,7 +57,7 @@ def main():
             with args.output.open('xb') as stream:
                 stream.write(canonical(report)+b'\n')
     except (OSError, ValueError, KeyError, TypeError, UnicodeError, RecursionError,
-            zipfile.BadZipFile, jsonschema.ValidationError):
+            zipfile.BadZipFile, jsonschema.ValidationError, subprocess.SubprocessError):
         parser.exit(2, 'v2 collection or local restrictions rejected; no conclusions written\n')
 
 

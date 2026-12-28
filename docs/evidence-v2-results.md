@@ -25,6 +25,14 @@ and [CI 52346719472](https://github.com/wed3/pqc-remediate/actions/runs/52346719
 real signed complete provisioning chain and signature creation-time regression.
 These component checks do not establish complete Phase 2D acceptance.
 
+The separate read-only v2 review job passed in
+[52347801413](https://github.com/wed3/pqc-remediate/actions/runs/52347801413)
+at `bb9a31ee4db3fac16310f9ec30dc76db5ecbeb82`. Its result artifact digest was
+independently checked before inspecting its JSON. It reports one incomplete
+observation, unverified feature-branch provenance, and zero proposals or
+authorizations. This validates acquisition/reporting, without satisfying the
+unfinished candidate execution or production acceptance requirements.
+
 | Measurement | Source implementation | Run |
 |---|---|---|
 | Signed discovery, ten platform combinations | `48d91de7a81eb0355d4a86824613fa11ecaa1ea9` | [52206557433](https://github.com/wed3/pqc-remediate/actions/runs/52206557433) |
