@@ -155,9 +155,9 @@ def exercise(g, args, distro, report, out):
     runid = os.environ.get("GITHUB_RUN_ID", "0")
     assert re.fullmatch("[a-f0-9]{40}", commit) and runid.isdecimal()
     paths = ["linux"]
-    if getattr(args, "collect_v2", False):
+    if getattr(args, "collect_v2", False) or getattr(args, "candidate_request", None):
         paths += ["tools/review/v2", "tools/review/inputs.py", "tools/compatibility/observations.py",
-                  "compatibility/evidence-v2.schema.json", "compatibility/distributions.json"]
+                  "tools/discovery", "compatibility/evidence-v2.schema.json", "compatibility/distributions.json"]
     tree = run("git", "archive", commit, *paths, cwd=ROOT, stdout=sp.PIPE).stdout
     g.remote("sudo mkdir /opt/pqc && sudo tar xf - -C /opt/pqc", input=tree)
     # Record the official image before installing instruments or services.
@@ -187,6 +187,22 @@ def exercise(g, args, distro, report, out):
                 report.update(payload)
 
     phase("setup")
+    if getattr(args, "candidate_request", None):
+        from shlex import quote
+        sys.path.insert(0, str(ROOT / "tools/review"))
+        from inputs import read_file
+        request = read_file(args.candidate_request, 2*1024**2)
+        g.remote("sudo tee /opt/pqc/candidate-request.json >/dev/null", input=request)
+        command = ("cd /opt/pqc && sudo env PYTHONPATH=tools/review python3 -B -m v2.execute "
+                   f"--experiment {g.work.name} --request /opt/pqc/candidate-request.json "
+                   + " ".join("--signer " + quote(signer) for signer in args.signer))
+        g.remote(command, timeout=2400)
+        payload = g.remote("sudo cat /opt/pqc/candidate-execution.zip", stdout=sp.PIPE).stdout
+        if len(payload) > 256*1024**2:
+            raise ValueError("candidate receipt exceeds output budget")
+        (out/"candidate-execution.zip").write_bytes(payload)
+        report["status"] = "CANDIDATE_EXECUTION_RECORDED_UNTRUSTED"
+        return
     if getattr(args, "collect_v2", False):
         # No API credentials or imported code are forwarded to the guest.
         sys.path.insert(0, str(ROOT / "tools/review"))
@@ -322,8 +338,13 @@ def main():
     mode.add_argument("--distro", choices=IMAGES)
     parser.add_argument("--keep-failed", action="store_true")
     parser.add_argument("--collect-v2", action="store_true", help="fresh raw controls in the disposable Actions guest")
+    parser.add_argument("--candidate-request", type=Path, help="explicit operator request for disposable CLI execution")
+    parser.add_argument("--signer", action="append", default=[])
     parser.add_argument("--scenario", choices=["smoke", "full", "migration", "recovery"], default="full")
     args = parser.parse_args()
+    if args.candidate_request and (os.getenv("GITHUB_ACTIONS") != "true" or not args.signer
+                                  or not all(re.fullmatch(r'(?:[A-F0-9]{40}|[A-F0-9]{64})', s) for s in args.signer)):
+        parser.error("candidate execution requires a disposable Actions runner and independent signing policy")
     if STATE.is_symlink():
         raise RuntimeError("unsafe state directory")
     if args.destroy:

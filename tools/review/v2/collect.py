@@ -8,6 +8,7 @@ independent interoperability proof remains explicitly unmeasured in this control
 import argparse
 import hashlib
 import json
+import os
 import platform
 from pathlib import Path
 import re
@@ -19,12 +20,16 @@ from .protocol import ROOT, canonical, digest, validate, MAX_OBJECT, MAX_TOTAL
 from .measurements import COMMANDS
 
 
+def guard(experiment, privileged=False):
+    if (not __debug__ or not re.fullmatch('guest-[0-9a-f]{32}', experiment)
+            or privileged and os.geteuid() != 0 or Path.cwd() != Path('/opt/pqc')
+            or Path('/sys/class/dmi/id/product_serial').read_text().strip() != experiment):
+        raise RuntimeError('designated disposable VM required')
+
+
 class Recorder:
     def __init__(self, experiment):
-        if (not __debug__ or not re.fullmatch('guest-[0-9a-f]{32}', experiment)
-                or Path.cwd() != Path('/opt/pqc')
-                or Path('/sys/class/dmi/id/product_serial').read_text().strip() != experiment):
-            raise RuntimeError('designated disposable VM required')
+        guard(experiment)
         self.experiment = experiment
         self.started = int(time.time())
         self.objects, self.artifacts = {}, {}
