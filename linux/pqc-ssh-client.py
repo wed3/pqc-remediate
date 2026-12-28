@@ -127,7 +127,7 @@ def plan(destination, user=None, system=Path('/etc/ssh/ssh_config'),
                   proposed=allowed, configuration=identities, policy_paths=[str(user), str(system), str(dropins)], backups_required=False,
                   scope='explicit ssh -F invocation for this destination only',
                   authentication='unchanged classical signatures', original=original)
-    if allowed[0] in HYBRIDS:
+    if choices and allowed[0] == choices[0]:
         result['state'] = 'already_hybrid'
         return result
     if not choices:
@@ -138,7 +138,8 @@ def plan(destination, user=None, system=Path('/etc/ssh/ssh_config'),
         raise ValueError('configuration path cannot be represented safely')
     content = (HEADER + f'Host {destination}\n    KexAlgorithms '+','.join(result['proposed'])+'\nHost *\n'
                + ''.join(f'    Include {p}\n' for p in paths))
-    result.update(state='available', algorithm=choices[0], content=content)
+    result.update(state='available', algorithm=choices[0], content=content,
+                  change='hybrid_algorithm_transition' if allowed[0] in HYBRIDS else 'preference_improvement')
     return result
 
 

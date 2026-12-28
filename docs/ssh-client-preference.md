@@ -19,7 +19,10 @@ refused to reduce accidental automatic inclusion. The tool refuses system paths.
 
 ML-KEM hybrids take preference when already allowed and supported. Otherwise it
 offers supported SNTRUP hybrids. SNTRUP is not ML-KEM. Both concern key exchange;
-host and user signatures remain classical. Existing hybrid preference is retained.
+host and user signatures remain classical. An already preferred best supported hybrid is retained. If ML-KEM is already
+allowed and supported while SNTRUP comes first, the opt-in file offers that hybrid
+transition while retaining the existing algorithms. It does not introduce hybrid
+capability for the first time.
 The tool never adds an algorithm outside the effective allowlist. It does not
 claim that any destination will authenticate or support the proposed preference.
 Test the actual destination and retain the original SSH invocation for recovery.
@@ -54,3 +57,8 @@ Tests use temporary files and disposable guests. Never test production `--apply`
 or package changes on the development desktop. CachyOS development can run the
 Python unit tests without installing APT or modifying SSH configuration. Debian
 APT, guest SSH and reboot tests run in GitHub Actions or isolated guests.
+
+If normal SSH later prefers the desired hybrid without an explicit file, remove
+the old managed file and omit `-F`. Existing explicit files do not follow later
+administrator-policy or distribution-default changes automatically. The output
+directory must be owned by the caller without group/other write permission.
