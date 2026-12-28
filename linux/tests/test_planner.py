@@ -69,7 +69,7 @@ class Planner(unittest.TestCase):
         self.real_configure = g["configure"]
         self.probe = g["capabilities"]
         self.real_validate = g["validate"]
-        g.update(apt=NS(Cache=Mock(side_effect=[self.one, self.two, self.final])),
+        g.update(detect_backend=lambda: ("apt", None), apt=NS(Cache=Mock(side_effect=[self.one, self.two, self.final])),
                  apt_pkg=NS(SELSTATE_HOLD=2, version_compare=lambda a, b: int(a)-int(b),
                             SystemLock=contextlib.nullcontext, FileLock=contextlib.nullcontext),
                  os=NS(geteuid=lambda: 0, environ={}), confirm=Mock(return_value=True),

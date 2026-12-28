@@ -1,0 +1,30 @@
+name: DNF integration
+on:
+  push:
+    paths: ['linux/**', '.github/workflows/dnf-integration.yml']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: dnf-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  containers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - registry.fedoraproject.org/fedora:45
+          - quay.io/almalinuxorg/almalinux:9
+          - quay.io/almalinuxorg/almalinux:10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check native RPM and cached DNF output
+        run: >-
+          docker run --rm --mount type=bind,source="$PWD",target=/src,readonly
+          '${{ matrix.image }}' bash /src/linux/tests/integration/dnf.sh

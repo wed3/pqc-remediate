@@ -779,7 +779,7 @@ do_rollback() {
   exit 0
 }
 
-# Keep single-file deployment. Only --upgrade needs distro Python and python3-apt.
+# Keep single-file deployment. Only --upgrade needs distro Python and backend bindings.
 dependency_planner() {
   /usr/bin/python3 -I -B - "$0" "$ACTION" "$POLICY" "$JSON_FILE" "$QUIET" "$EXIT_ZERO" "$VERSION" <<'PYAPT'
 import datetime
@@ -812,7 +812,7 @@ SERVICES = {"sshd", "nginx", "apache2", "haproxy", "dovecot", "postgres",
 
 
 def log(status, message):
-    checks.append(dict(status=status, section="APT dependencies", message=message))
+    checks.append(dict(status=status, section=report["backend"].upper() + " dependencies", message=message))
     if quiet == "0" or status in ("WARN", "FAIL"):
         print(f"[{status}] {message}", flush=True)
 
@@ -859,7 +859,7 @@ def kex_list(text):
                  if line.startswith("kexalgorithms ")), None)
 
 
-def capabilities():
+def capabilities(strict=True):
     client = run("ssh", "-Q", "kex") if Path("/usr/bin/ssh").exists() else None
     groups = run("openssl", "list", "-tls1_3", "-tls-groups") if Path("/usr/bin/openssl").exists() else None
     tls_support = TLS in re.split(r"[:\s]+", groups) if groups else None
@@ -875,7 +875,9 @@ def capabilities():
         server = run("sshd", "-T", "-f", "/dev/null")
         effective = run("sshd", "-T")
         if effective is None:
-            raise RuntimeError("sshd configuration or host keys unavailable")
+            if strict:
+                raise RuntimeError("sshd configuration or host keys unavailable")
+            log("WARN", "sshd configuration or host keys unavailable; server capability unknown")
         if SSH in (kex_list(server) or "").split(",") and SSH not in (kex_list(effective) or "").split(","):
             log("WARN" if action == "audit" else "INFO", "sshd supports ML-KEM but configuration excludes it")
     offered = kex_list(server) if kex_list(effective) else None
@@ -1429,22 +1431,277 @@ def workflow():
     return rc
 
 
+# DNF planning deliberately never invokes a transaction or a dependency solver.
+RPM_BASE = ("openssh", "openssh-clients", "openssh-server", "openssl", "openssl-libs",
+            "nginx", "crypto-policies")
+RPM_FORMAT = "%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{VENDOR}\\n"
+
+
+def detect_backend():
+    import shutil
+    fields = dict(line.split("=", 1) for line in Path("/etc/os-release").read_text().splitlines()
+                  if "=" in line and not line.startswith("#"))
+    distro = fields.get("ID", "").strip('"')
+    report["distribution"] = dict(id=distro, version_id=fields.get("VERSION_ID", "").strip('"'))
+    if distro in ("debian", "ubuntu"):
+        return "apt", None
+    if distro not in ("fedora", "rhel", "rocky", "almalinux", "centos"):
+        raise RuntimeError("no supported dependency backend for " + distro)
+    for command in ("dnf5", "dnf", "dnf4"):
+        executable = shutil.which(command)
+        if not executable:
+            continue
+        # DNF4 --version initializes a system hawkey.log before parsing --setopt.
+        # Query the owning RPM instead, resolving aliases to the actual executable.
+        owner = (run("rpm", "-qf", "--queryformat", "%{NAME}\t%{VERSION}",
+                     str(Path(executable).resolve())) or "").split("\t")
+        if len(owner) != 2 or owner[0] not in ("dnf", "dnf4", "dnf5", "python3-dnf"):
+            continue
+        major = owner[1].split(".")[0]
+        if major in ("4", "5"):
+            report["backend_version"] = owner[1]
+            return "dnf" + major, command
+    raise RuntimeError("RPM planning requires an identifiable DNF4 or DNF5")
+
+
+def rpm_rows(text):
+    rows = []
+    for line in (text or "").splitlines():
+        if not line:
+            continue
+        parts = line.split("\t")
+        if len(parts) != 6:
+            raise RuntimeError("unsupported RPM/DNF query output")
+        name, epoch, ver, rel, arch, origin = parts
+        if epoch in ("(none)", ""):
+            epoch = "0"
+        if not epoch.isdigit() or not all((name, ver, rel, arch)):
+            raise RuntimeError("invalid RPM package identity")
+        rows.append(dict(name=name, epoch=epoch, version=ver, release=rel,
+                         architecture=arch, origin=origin if origin != "(none)" else None,
+                         evr=f"{epoch}:{ver}-{rel}"))
+    return rows
+
+
+def rpm_compare(left, right):
+    # Distro bindings use librpm's epoch/version/release ordering, including ~ and ^.
+    import rpm
+    return rpm.labelCompare(tuple(left[k] for k in ("epoch", "version", "release")),
+                            tuple(right[k] for k in ("epoch", "version", "release")))
+
+
+def dnf_constraints():
+    paths = [Path("/etc/dnf/dnf.conf"), *Path("/etc/yum.repos.d").glob("*.repo"),
+             *Path("/etc/dnf/libdnf5.conf.d").glob("*.conf"),
+             Path("/etc/dnf/plugins/versionlock.conf"),
+             Path("/etc/dnf/plugins/versionlock.list"), Path("/etc/dnf/versionlock.toml")]
+    observations = []
+    for path in paths:
+        try:
+            lines = path.read_text().splitlines()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            observations.append(dict(path=str(path), status="inaccessible"))
+            continue
+        relevant = [line.strip() for line in lines if line.strip() and
+                    not line.lstrip().startswith(("#", ";")) and
+                    ("versionlock" in str(path) or re.match(
+                        r"\s*(?:exclude|excludepkgs|includepkgs|enabled|metadata_expire|cachedir|reposdir)\s*=", line))]
+        if relevant:
+            observations.append(dict(path=str(path), lines=relevant))
+    return dict(observations=observations, status="partial",
+                versionlocks_applied=False,
+                limitation="Repoquery is not a solver; versionlocks, custom plugin paths and policy may further restrict candidates")
+
+
+def dnf_metadata(backend):
+    roots = [Path("/var/cache/dnf" if backend == "dnf4" else "/var/cache/libdnf5")]
+    if backend == "dnf5":
+        roots.append(Path.home() / ".cache/libdnf5")
+    observations = []
+    for root in roots:
+        try:
+            for path in root.glob("*/repodata/repomd.xml"):
+                age = max(0, int(time.time() - path.stat().st_mtime))
+                observations.append(dict(path=str(path), age_seconds=age,
+                                         possibly_stale=age > 172800))
+        except OSError:
+            continue
+    return dict(cache_only=True, status="freshness_unknown" if observations else "missing_or_inaccessible",
+                observations=observations,
+                limitation="Cache-only accepts expired metadata. Age over 48 hours is a hint, not configured expiry; custom cache paths and repository coverage are unknown")
+
+
+def dnf_optional_run(*args):
+    try:
+        return run(*args)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+
+
+def dnf_crypto_policy():
+    paths = ("/etc/crypto-policies/config", "/etc/crypto-policies/state/current",
+             "/proc/sys/crypto/fips_enabled", "/etc/system-fips",
+             "/etc/crypto-policies/back-ends/openssh.config",
+             "/etc/crypto-policies/back-ends/opensshserver.config",
+             "/etc/crypto-policies/back-ends/opensslcnf.config")
+    observed = {}
+    for name in paths:
+        try:
+            observed[name] = Path(name).read_text().strip()
+        except FileNotFoundError:
+            observed[name] = None
+        except OSError:
+            observed[name] = "inaccessible"
+    fips = observed["/proc/sys/crypto/fips_enabled"]
+    mode = observed["/etc/crypto-policies/state/current"] or observed["/etc/crypto-policies/config"]
+    restrictions = []
+    if fips == "1" or observed["/etc/system-fips"] is not None or "FIPS" in (mode or "").upper():
+        restrictions.append("FIPS mode or policy may restrict hybrid key exchange; effects are distribution specific")
+    effective = dnf_optional_run("ssh", "-G", "-F", "/etc/ssh/ssh_config", "localhost")
+    client = kex_list(effective)
+    if client and SSH not in client.split(","):
+        restrictions.append("System SSH client configuration does not offer ML-KEM for localhost")
+    server = dnf_optional_run("sshd", "-T")
+    daemon = kex_list(server)
+    if daemon and SSH not in daemon.split(","):
+        restrictions.append("Effective sshd configuration does not offer ML-KEM")
+    config = Path(os.environ.get("OPENSSL_CONF", "/etc/pki/tls/openssl.cnf"))
+    try:
+        observed[str(config)] = "\n".join(line for line in config.read_text().splitlines()
+            if re.match(r"\s*(?:\[|\.include|openssl_conf|ssl_conf|providers|Groups|CipherString|MinProtocol|activate|default_properties|fips)", line, re.I))
+    except OSError:
+        observed[str(config)] = "unavailable"
+    openssl_env = {key: os.environ[key] for key in ("OPENSSL_CONF", "OPENSSL_MODULES") if key in os.environ}
+    return dict(observed=observed, fips_enabled=True if fips == "1" else False if fips == "0" else None,
+                effective_policy=mode, ssh_client_kex=client, ssh_server_kex=daemon,
+                openssl_environment=openssl_env, restrictions=restrictions, effects="unknown",
+                limitation="OpenSSL probes use active configuration; include chains, service overrides and per-host SSH policies are not fully evaluated")
+
+
+def dnf_query(command, backend, scratch, names):
+    # Plugins are disabled to prevent refresh hooks or subscription-manager writes.
+    # This also means plugin restrictions are observations, not solver guarantees.
+    plugin = "--disable-plugin=*" if backend == "dnf5" else "--disableplugin=*"
+    repo_tag = "repoid" if backend == "dnf5" else "reponame"
+    args = [command, "--quiet", "--cacheonly", "--assumeno", plugin,
+            "--setopt=logdir=" + scratch, "--setopt=persistdir=" + scratch,
+            "--setopt=*.build_cache=False", "--setopt=skip_if_unavailable=False",
+            "repoquery", "--available", "--queryformat",
+            "%{name}\t%{epoch}\t%{version}\t%{release}\t%{arch}\t%{" + repo_tag + "}\\n", *names]
+    p = subprocess.run(args, text=True, capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+    if p.returncode:
+        raise RuntimeError("cached repoquery unavailable: " + (p.stderr.strip() or p.stdout.strip())[-1200:])
+    # DNF4 emits a newline per row; DNF5 requires one in the format.
+    return rpm_rows(p.stdout)
+
+
+def dnf_plan(backend, command):
+    log("INFO", "Backend: " + backend + " " + report.get("backend_version", "") + "; cache-only RPM planning")
+    if action == "apply":
+        log("FAIL", "Automatic DNF transactions are not supported in this release; no package or configuration changes attempted")
+        return 3
+    limitations = ["Read-only inventory and candidate comparison; transaction simulation unavailable",
+                  "Dependency additions, removals, obsoletes, module streams and installability are not resolved",
+                  "Candidates are unverified; package versions cannot prove PQC capability or distribution backports",
+                  "Plugins are disabled; subscription-managed repositories and versionlocks may not be represented",
+                  "Metadata freshness and enabled repository coverage cannot be guaranteed"]
+    plan = dict(packages={}, transaction=[], blocked=[], limitations=limitations,
+                transaction_simulation="unavailable", metadata=dnf_metadata(backend),
+                constraints=dnf_constraints(), runtime=runtime(), crypto_policy=dnf_crypto_policy())
+    report["plan"] = plan
+    for item in limitations:
+        log("WARN", item)
+    crypto = plan["crypto_policy"]
+    log("INFO", "System crypto policy: " + str(crypto.get("effective_policy") or "unknown") +
+        "; FIPS indicator: " + str(crypto.get("fips_enabled")))
+    for item in crypto["restrictions"]:
+        log("WARN", item)
+    listing = run("rpm", "-qa", "--queryformat", RPM_FORMAT)
+    if listing is None:
+        raise RuntimeError("RPM inventory unavailable")
+    installed = [row for row in rpm_rows(listing) if row["name"] in RPM_BASE]
+    for name in RPM_BASE:
+        if not any(row["name"] == name for row in installed):
+            plan["packages"][name] = dict(installed=None, candidate=None, reason="not installed")
+    # Reuse the existing measured capabilities, with RPM package names mapped here.
+    try:
+        probes = capabilities(strict=False)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+        probes = {}
+        log("WARN", "Capability unknown: " + str(error))
+    probe_names = {"openssh-clients": "openssh-client", "openssh-server": "openssh-server",
+                   "openssl": "openssl", "openssl-libs": "openssl"}
+    candidates = []
+    try:
+        with tempfile.TemporaryDirectory(prefix="pqc-dnf-") as scratch:
+            candidates = dnf_query(command, backend, scratch, list(RPM_BASE))
+        if not candidates:
+            plan["blocked"].append("No candidates in visible local metadata; repositories may be missing, disabled or excluded")
+    except (RuntimeError, subprocess.TimeoutExpired) as error:
+        plan["blocked"].append(str(error))
+    for row in installed:
+        row["origin_kind"] = "rpm_vendor; installed repository unknown"
+        key = row["name"] + ":" + row["architecture"]
+        matching = [c for c in candidates if c["name"] == row["name"] and c["architecture"] == row["architecture"]]
+        best = []
+        try:
+            for candidate in matching:
+                comparison = rpm_compare(candidate, best[0] if best else row)
+                if comparison > 0:
+                    best = [candidate]
+                elif comparison == 0 and best:
+                    best.append(candidate)
+        except ImportError:
+            plan["blocked"].append("Native RPM version comparison requires distro python3-rpm")
+            best = []
+        capability = probes.get(probe_names.get(row["name"]))
+        candidate = best[0] if best else None
+        purpose = ("ordinary" if capability is True else "pqc_unverified" if capability is False else "unknown")
+        plan["packages"][key] = dict(installed=row, candidate=candidate,
+            candidate_repositories=sorted({c["origin"] for c in best}),
+            candidate_capability="unverified" if candidate else None,
+            capability=capability, upgrade_purpose=purpose if candidate else None,
+            eligible=False, reason="upgrade available; installability unknown" if candidate else "no newer visible candidate")
+        log("WARN" if candidate else "INFO", key + " " + row["evr"] +
+            (" -> " + candidate["evr"] + " (unverified; repositories: " +
+             ", ".join(sorted({c["origin"] for c in best})) + ")" if candidate else "; no newer visible candidate"))
+    libraries = []
+    linked = dnf_optional_run("ldd", "/usr/bin/openssl") or ""
+    mappings = list(plan["runtime"]) + [("openssl", path) for path in re.findall(
+        r"lib(?:ssl|crypto)\.so\S* => (/\S+)", linked)]
+    for service, path in mappings:
+        if path.startswith("/"):
+            owner = run("rpm", "-qf", "--queryformat", RPM_FORMAT, path.removesuffix(" (deleted)"))
+            libraries.append(dict(service=service, path=path, owners=rpm_rows(owner)))
+    plan["runtime_libraries"] = libraries
+    for reason in plan["blocked"]:
+        log("FAIL", reason)
+    return 2 if plan["blocked"] else 1
+
+
 def main():
     global apt, apt_pkg
     try:
-        import apt
-        import apt_pkg
-        apt_pkg.config.set("Dir::Cache::srcpkgcache", "")
-        if release()[0] not in ("debian", "ubuntu"):
-            raise RuntimeError("only Debian and Ubuntu APT are supported")
-        rc = workflow()
+        backend, command = detect_backend()
+        report["backend"] = backend
+        if backend == "apt":
+            import apt
+            import apt_pkg
+            apt_pkg.config.set("Dir::Cache::srcpkgcache", "")
+            if release()[0] not in ("debian", "ubuntu"):
+                raise RuntimeError("only Debian and Ubuntu APT are supported")
+            rc = workflow()
+        else:
+            rc = dnf_plan(backend, command)
     except MigrationFailure as error:
         report["migration_status"] = "failed"
         log("FAIL", f"Migration failed: {error}")
         rc = 2
     except Exception as error:
         hint = " (requires distro python3-apt)" if isinstance(error, ImportError) else ""
-        log("FAIL", f"APT blocked: {error}{hint}")
+        log("FAIL", f"{report['backend'].upper()} blocked: {error}{hint}")
         rc = 3
     counts = {key: sum(c["status"] == status for c in checks)
               for key, status in zip(("ok", "warnings", "failures", "fixes"),

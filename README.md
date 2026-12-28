@@ -44,6 +44,20 @@ After you confirm, the script checks the plan again before installing anything. 
 
 See the [APT guide](linux/APT.md) for dependencies, compatibility records and recovery.
 
+## RPM systems
+
+Experimental read-only DNF planning is available on Fedora and Enterprise Linux
+systems. It uses local metadata, reports installed RPMs and unverified upgrade
+candidates, and never executes DNF transactions.
+
+```sh
+./linux/pqc-check.sh --upgrade --dry-run --json plan.json
+```
+
+See the [DNF guide](linux/DNF.md) for tested distributions, dependencies,
+crypto-policy observations and planning limitations. `--upgrade --apply` is
+unsupported for DNF; configuration-only `--apply` remains available.
+
 ## VM results (amd64)
 
 | System | Changes | SSH | TLS |

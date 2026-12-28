@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Experimental v0.2.0
+
+* Added embedded, read-only DNF4/DNF5 dependency planning with RPM inventory,
+  cached candidate repositories and native RPM version comparison.
+* Added runtime library ownership, crypto-policy and FIPS observations, visible
+  exclusions and versionlocks, and explicit metadata and solver limitations.
+  Candidate PQC capabilities remain unverified; automatic DNF transactions are
+  refused before inventory or configuration work.
+* Added focused regression fixtures and native container checks for Fedora 45
+  and AlmaLinux 9/10. See the [DNF guide](linux/DNF.md) for compatibility limits.
+  Existing APT and configuration-only paths remain available.
+
 ## Experimental v0.1.4 (prerelease preparation)
 
 Phase 2D development is frozen for this experimental prerelease. The production
