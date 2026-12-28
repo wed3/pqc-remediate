@@ -38,6 +38,8 @@ def review(record, objects, now, signers=()):
                   checks={}, synthetic=record.get('synthetic') is True)
     try:
         store = objects if isinstance(objects, Objects) else Objects(objects, record)
+        if store.manifest != record:
+            raise ValueError('review manifest differs from supporting bundle')
         store.verify_all()
         identity = record['identity']
         if now < identity['completed']:

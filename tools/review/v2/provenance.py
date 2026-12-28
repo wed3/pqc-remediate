@@ -66,6 +66,10 @@ def check(record, archive, get=api):
         release = record['environment']['release']
         label = {('ubuntu','jammy'):'ubuntu2204',('ubuntu','noble'):'ubuntu2404',('ubuntu','resolute'):'ubuntu2604',
                  ('debian','bookworm'):'debian12',('debian','trixie'):'debian13'}[distro,release]
+        expected_job = {'.github/workflows/vm-acceptance.yml':'virtual ('+label+')',
+                        '.github/workflows/compatibility-testing.yml':
+                            'laboratory ('+distro+', '+release+', '+record['environment']['architecture']+')',
+                        '.github/workflows/evidence-reproduction.yml':'reproduce'}[workflow]
         valid = (
             run['repository']['full_name'] == run['head_repository']['full_name'] == REPO
             and run['head_branch'] == 'main'
@@ -85,7 +89,7 @@ def check(record, archive, get=api):
             and all(j['conclusion'] == 'success' and j['status'] == 'completed'
                     and j['run_id'] == int(identity['run']) and j['head_sha'] == identity['commit']
                     for j in jobs['jobs'])
-            and job['name'].startswith(expected[workflow])
+            and job['name'] == expected_job
             and timestamp(job['started_at']) <= identity['started']
             <= identity['completed'] <= timestamp(job['completed_at'])
             and (workflow == '.github/workflows/evidence-reproduction.yml')

@@ -28,11 +28,53 @@ from v2.provenance import code_identity
 from v2.qualification import qualify, _records, IMAGES
 
 
-def complete(directory,epoch,run,experiment,policy=POLICY,signer=None,snapshot_epoch=None):
+def complete(directory,epoch,run,experiment,policy=POLICY,signer=None,snapshot_epoch=None,signers=None):
     snapshot_epoch = snapshot_epoch or epoch-1000
     record,put,provision,metadata = provisioned(directory,epoch,run,experiment,signer,
         snapshot_epoch=snapshot_epoch,historical_expires=snapshot_epoch+86400)
     record['identity']['policy'] = digest(policy)
+    # Generate an upstream synthetic repository, then use the real collector
+    # to fetch, decompress, verify and retain every archive into a fresh store.
+    from v2.collect import Recorder
+    from v2.archives import Collector
+    import contextlib
+    import lzma
+    root=Path(directory)
+    retained=Recorder.__new__(Recorder)
+    retained.objects,retained.artifacts={},{}
+    collector=Collector(retained,policy,'ubuntu','noble','amd64',signers or ['A'*40])
+    references=[provision['archives'][0]['repository'],record['transaction']['archives'][0]['repository']]
+    phase={'index':0}
+    downloads=[]
+    def fetch(url,target,limit):
+        descriptor=json.loads((root/references[phase['index']]).read_bytes())
+        index=next(iter(descriptor['indexes'].values()))
+        if url.endswith('/InRelease'):
+            data=(root/descriptor['inrelease']).read_bytes()
+        elif url.endswith('/Packages.xz'):
+            data=lzma.compress((root/index).read_bytes())
+        else:
+            paragraph=next(p for p in (root/index).read_text().split('\n\n') if 'Filename: '+url.split('/ubuntu/')[-1]+'\n' in p+'\n')
+            key=next(line.split(': ',1)[1] for line in paragraph.splitlines() if line.startswith('SHA256: '))
+            data=(root/key).read_bytes()
+            downloads.append(key)
+        if len(data)>limit:
+            raise ValueError('synthetic transport exceeded real collector budget')
+        target.write_bytes(data)
+    signature_context=(contextlib.nullcontext() if signer else patch('v2.archives.signed_release',
+        side_effect=lambda data,*args:metadata[data]))
+    with signature_context,patch('v2.archives.fetch',side_effect=fetch),patch('v2.archives.time.time',return_value=epoch-50):
+        collector.repository('-updates')
+        originals=collector.retain(record['transaction']['before'])
+        phase['index']=1
+        collector.repository('-updates')
+        candidates=collector.retain({a['package']:a['version'] for a in record['transaction']['archives']})
+    assert sorted(originals,key=lambda a:a['package'])==sorted(provision['archives'],key=lambda a:a['package'])
+    assert candidates==record['transaction']['archives'] and len(downloads)==len(originals)+len(candidates)
+    provision['archives']=originals
+    for key,data in retained.objects.items():
+        (root/key).write_bytes(data)
+    record['artifacts'].update(retained.artifacts)
     def cmd(operation,argv,stdout='',stderr='',exit=0,when=None,end=None):
         when = epoch-5 if when is None else when
         return put(dict(schema=2,kind='command',operation=operation,experiment=experiment,
@@ -76,10 +118,11 @@ def complete(directory,epoch,run,experiment,policy=POLICY,signer=None,snapshot_e
     record['acceptance']['rollback'] = put(dict(schema=2,kind='rollback',
         command=cmd('production_cli',['./linux/pqc-check.sh','--rollback','--json','/opt/pqc/candidate-run/rollback.json'],when=epoch-10),
         report=put({'exit_code':0}),configuration=before,inventory=installed,health=health(),**fresh('B')))
+    hash_receipt=cmd('operational',['sha256sum',name],image_hash+'  '+name+'\n')
     image = put(dict(schema=2,kind='official_image',
         download=cmd('operational',['curl','--proto','=https','--fail','--output',name,base+name]),
         checksum_download=cmd('operational',['curl','--proto','=https','--fail','--output','SHA256SUMS',base+'SHA256SUMS']),
-        hash=cmd('operational',['sha256sum',name],image_hash+'  '+name+'\n'),
+        hash=hash_receipt,official_hash=hash_receipt,
         checksums=put((image_hash+'  '+name+'\n').encode(),'text/plain')))
     record['acceptance']['snapshot'] = put(dict(schema=2,kind='snapshot',image=image,
         disk=cmd('operational',['qemu-img','info','--output=json','-f','qcow2','restore.img'],
@@ -103,7 +146,7 @@ def complete(directory,epoch,run,experiment,policy=POLICY,signer=None,snapshot_e
     record['acceptance']['recovery'] = recovery
     execution['recovery'] = recovery
     record['acceptance']['cli'] = put(execution)
-    endpoint_receipts(record,put,epoch)
+    endpoint_receipts(record,put,directory,epoch)
     commit = subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
     record['identity'].update(commit=commit,measurement_code=code_identity(commit))
     return record,put,metadata
@@ -131,7 +174,7 @@ def api_for(bundles):
         run = endpoint.split('/')[2]
         b = runs[run];i=b.manifest['identity']
         if '/jobs?' in endpoint:
-            return dict(total_count=1,jobs=[dict(id=i['job'],name='reproduce' if b.manifest['reproduction_of'] else 'laboratory (synthetic)',
+            return dict(total_count=1,jobs=[dict(id=i['job'],name='reproduce' if b.manifest['reproduction_of'] else 'laboratory (ubuntu, noble, amd64)',
                 run_id=int(run),head_sha=i['commit'],status='completed',conclusion='success',
                 started_at=stamp(i['started']-10),completed_at=stamp(i['completed']+1))])
         return dict(repository={'full_name':'wed3/pqc-remediate'},head_repository={'full_name':'wed3/pqc-remediate'},
@@ -187,6 +230,49 @@ class CompletePipeline(unittest.TestCase):
         self.assertEqual(consumer.plan()['blocked'],[])
         consumer.cache.commit.assert_not_called()
         self.assertEqual(json.loads(consumer.engine['BUNDLED_JSON']),[])
+        import contextlib
+        import io
+        import os
+        from types import SimpleNamespace as NS
+        from test_planner import Cache, package
+        installed = {'upgraded':False}
+        caches = []
+        actual_hash = projected[0]['sha256']
+        def cache_factory(**kwargs):
+            cache = Cache(package('openssh-client',old='2' if installed['upgraded'] else '1'),
+                package('openssh-server',old='1',new='1'),package('openssl',old='1',new='1'),package('libssl3',old='1',new='1'))
+            cache['openssh-client'].candidate.record['SHA256'] = actual_hash
+            def commit(**kwargs):
+                installed['upgraded']=True
+                return True
+            cache.commit.side_effect=commit
+            caches.append(cache)
+            return cache
+        consent = io.StringIO()
+        consumer.engine.update(apt=NS(Cache=cache_factory),
+            apt_pkg=NS(SELSTATE_HOLD=2,version_compare=lambda a,b:int(a)-int(b),
+                       SystemLock=contextlib.nullcontext,FileLock=lambda _:contextlib.nullcontext()),
+            capabilities=lambda:dict(zip(('openssh-client','openssh-server','openssl'),(installed['upgraded'],True,True))),
+            configure=lambda:0,open=lambda path,mode='r':io.StringIO('UPGRADE\n') if mode=='r' else consent)
+        # Closing a terminal stream should not discard this test's prompt receipt.
+        consent.close=lambda:None
+        with patch.object(consumer.engine['os'],'geteuid',return_value=0),patch.dict(os.environ),contextlib.redirect_stdout(io.StringIO()):
+            rc=consumer.engine['workflow']()
+        self.assertEqual(rc,0)
+        self.assertTrue(installed['upgraded'])
+        self.assertEqual(consumer.engine['report']['migration_status'],'verified')
+        committed=[cache for cache in caches if cache.commit.called]
+        self.assertEqual(len(committed),1)
+        committed[0].commit.assert_called_once_with(allow_unauthenticated=False)
+        self.assertIn('Type UPGRADE',consent.getvalue())
+        installed['upgraded']=False
+        caches.clear()
+        projected[0]['sha256']=projected[0]['transaction'][projected[0]['package']]['sha256']='f'*64
+        with patch.object(consumer.engine['os'],'geteuid',return_value=0),contextlib.redirect_stdout(io.StringIO()):
+            rc=consumer.engine['workflow']()
+        self.assertEqual(rc,2)
+        self.assertFalse(installed['upgraded'])
+        self.assertTrue(all(not cache.commit.called for cache in caches))
 
     def replace(self,index):
         root,record,_=self.records[index]
@@ -227,3 +313,12 @@ class CompletePipeline(unittest.TestCase):
     def test_expired_and_copied_evidence_never_eligible(self):
         self.assertFalse(qualify(*self.bundles,self.now+31*86400,['A'*40])['requirements_satisfied'])
         self.assertFalse(qualify(self.bundles[0],self.bundles[0],self.now,['A'*40])['requirements_satisfied'])
+
+    def test_synthetic_relabel_cannot_borrow_immutable_artifact_provenance(self):
+        for bundle in self.bundles:
+            bundle.manifest['synthetic']=False
+        self.bundles[1].manifest['reproduction_of']=digest(self.bundles[0].manifest)
+        result=qualify(*self.bundles,self.now,['A'*40])
+        self.assertFalse(result['requirements_satisfied'])
+        self.assertEqual(result['proposals'],[])
+        self.assertFalse(result['production_authorized'])

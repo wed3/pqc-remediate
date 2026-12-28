@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from v2.execute import execute, validate_request
+from v2.execute import execute, validate_request, invoke
 from v2.collect import Recorder
 
 
@@ -80,6 +80,10 @@ class GuestExecution(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 execute(self.recorder,self.request,['A'*40])
             capture.assert_not_called()
+
+    def test_imported_labels_cannot_select_shell_commands_or_paths(self):
+        with patch('v2.execute.guard'),self.assertRaises(ValueError):
+            invoke(self.recorder,'../../unrelated; command',True,'UPGRADE')
 
     def test_mismatched_lab_record_cannot_install(self):
         self.record['sha256'] = self.record['transaction']['openssh-client:amd64']['sha256'] = 'f'*64

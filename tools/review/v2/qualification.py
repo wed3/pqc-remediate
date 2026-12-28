@@ -28,7 +28,7 @@ IMAGES = {
 def image(objects):
     record = objects.manifest
     item = objects.json(objects.json(record['acceptance']['snapshot'])['image'])
-    if set(item) != {'schema','kind','download','checksum_download','hash','checksums'} or item['schema'] != 2 or item['kind'] != 'official_image':
+    if set(item) != {'schema','kind','download','checksum_download','hash','official_hash','checksums'} or item['schema'] != 2 or item['kind'] != 'official_image':
         raise ValueError('official image proof missing')
     env = record['environment']
     base,name = IMAGES[env['distro'],env['release']]
@@ -37,21 +37,32 @@ def image(objects):
     download = command(objects,item['download'],'operational')
     checksum_download = command(objects,item['checksum_download'],'operational')
     hashed = command(objects,item['hash'],'operational')
+    bits = 512 if env['distro']=='debian' else 256
+    sums='SHA'+str(bits)+'SUMS'
+    official=command(objects,item['official_hash'],'operational')
+    official_digest=official['stdout'].split(' ',1)[0]
     # Official HTTPS acquisition is a runner/code trust assumption, independent
     # of imported content hashes; both runs must independently retain this proof.
     if (download['argv'] != ['curl','--proto','=https','--fail','--output',name,base+name]
-            or checksum_download['argv'] != ['curl','--proto','=https','--fail','--output','SHA256SUMS',base+'SHA256SUMS']
+            or checksum_download['argv'] != ['curl','--proto','=https','--fail','--output',sums,base+sums]
             or hashed['argv'] != ['sha256sum',name]
-            or hashed['stdout'] != env['image']['sha256']+'  '+name+'\n'):
+            or hashed['stdout'] != env['image']['sha256']+'  '+name+'\n'
+            or official['argv'] != ['sha'+str(bits)+'sum',name]
+            or not re.fullmatch('[0-9a-f]{'+str(bits//4)+'}',official_digest)
+            or official['stdout'] != official_digest+'  '+name+'\n'
+            or bits==256 and official_digest != env['image']['sha256']):
         raise ValueError('official image acquisition/hash binding mismatch')
     lines = objects.read(item['checksums']).decode('ascii').splitlines()
     matches = [line.split() for line in lines if line.split() and line.split()[-1].lstrip('*') in (name,'./'+name)]
-    if len(matches) != 1 or matches[0][0] != env['image']['sha256']:
+    if len(matches) != 1 or matches[0][0] != official_digest:
         raise ValueError('official image checksum does not match measured image')
     return dict(source=base+name,sha256=env['image']['sha256'])
 
 
-def prerequisites(objects,now,signers,policy):
+def measurement_requirements(objects,now,signers,policy):
+    from .bundle import Bundle
+    if not isinstance(objects,Bundle):
+        raise ValueError('independent provenance requires the immutable original bundle')
     record = objects.manifest
     objects.verify_all()
     identity = record['identity']
@@ -59,6 +70,7 @@ def prerequisites(objects,now,signers,policy):
     env = record['environment']
     release = policy['vendors'][env['distro']]['releases'][env['release']]
     if (not identity['completed'] <= now < identity['expires'] or identity['policy'] != digest(policy)
+            or env['execution'] not in ('kvm','tcg')
             or not policy['reviewed'] <= day <= policy['review_until'] or day > release['standard_end']
             or env['architecture'] not in policy['architectures']):
         raise ValueError('expired, future or lifecycle-blocked evidence')
@@ -76,7 +88,12 @@ def prerequisites(objects,now,signers,policy):
     operational.verify_lifecycle(objects)
     interoperability.verify(objects)
     image(objects)
-    missing = provenance.check(record,objects.archive)
+    return measured
+
+
+def prerequisites(objects,now,signers,policy):
+    measured=measurement_requirements(objects,now,signers,policy)
+    missing = provenance.check(objects.manifest,objects.archive)
     if missing:
         raise ValueError('independent artifact/run/job/source provenance failed')
     return measured
@@ -88,6 +105,7 @@ def _records(objects,measured):
     env,tx,identity = record['environment'],record['transaction'],record['identity']
     transaction_set = {a['package']:dict(version=a['version'],sha256=a['sha256']) for a in tx['archives']}
     runtime = {n:v for n,v in tx['before'].items() if n.startswith(('openssl:','libssl3:','libssl3t64:'))}
+    scope = objects.json(record['acceptance']['cli'])['scope']
     rows = []
     for name in sorted(tx['requested']):
         algorithm = 'mlkem768x25519-sha256' if name.startswith('openssh-') else 'X25519MLKEM768'
@@ -95,7 +113,7 @@ def _records(objects,measured):
         if measured['states']['C'][protocol]['default'] != algorithm:
             raise ValueError('production consumer requires measured default target capability')
         row = dict(distro=env['distro'],codename=env['release'],package=name,version=tx['after'][name],
-            sha256=transaction_set[name]['sha256'],algorithm=algorithm,supported=True,scope='system',
+            sha256=transaction_set[name]['sha256'],algorithm=algorithm,supported=True,scope=scope,
             expires=identity['expires'],transaction=transaction_set,runtime=runtime,
             observation=dict(environment='qemu-amd64',tested=identity['completed'],commit=identity['commit'],run=identity['run'],
                 ssh=measured['states']['C']['ssh']['default'],tls=measured['states']['C']['tls']['default'],
@@ -132,5 +150,6 @@ def qualify(source,reproduction,now,signers,policy=None):
         return result
     except (ValueError,KeyError,TypeError,OSError,AttributeError,UnicodeError,RecursionError,
             subprocess.SubprocessError,jsonschema.ValidationError):
+        result['requirements_satisfied'] = False
         result['findings'].append('complete independent candidate qualification did not validate')
         return result

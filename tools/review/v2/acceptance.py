@@ -62,6 +62,8 @@ def cli(objects):
             raise ValueError('health receipt binding differs')
         verify_health(objects,item[key])
     approved = reports['plan']['plan']
+    if item['scope'] != approved['scope']:
+        raise ValueError('execution scope differs from the production plan')
     expected = {a['package']:dict(version=a['version'],sha256=a['sha256']) for a in tx['archives']}
     changes = approved['transaction']
     if (not expected or approved['blocked'] or len(changes) != len(expected)

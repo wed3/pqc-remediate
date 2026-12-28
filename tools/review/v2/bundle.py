@@ -8,7 +8,7 @@ import struct
 import zipfile
 
 from inputs import decode, read_file, safe_name
-from .protocol import Objects, MAX_OBJECT, MAX_TOTAL, MAX_ARTIFACTS, validate
+from .protocol import Objects, MAX_OBJECT, MAX_TOTAL, MAX_ARTIFACTS, validate, canonical
 
 MAX_FILES = MAX_ARTIFACTS+2
 MAX_MANIFEST = 2 * 1024**2
@@ -82,6 +82,11 @@ class Bundle(Objects):
         if len(data) != entry['size'] or hashlib.sha256(data).hexdigest() != key:
             raise ValueError('supporting-object size or digest mismatch')
         return data
+
+    def verify_all(self):
+        if canonical(decode(self._read('manifest.json',MAX_MANIFEST))) != canonical(self.manifest):
+            raise ValueError('manifest differs from immutable artifact bytes')
+        super().verify_all()
 
     def close(self):
         self.zip.close()

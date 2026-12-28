@@ -109,7 +109,7 @@ class Provenance(unittest.TestCase):
                         run_started_at=stamp(NOW-70), updated_at=stamp(NOW+20))
         self.artifact = dict(name='evidence-v2-ubuntu2404',workflow_run=dict(id=1, head_sha='a'*40), expired=False,
                              digest='sha256:'+'d'*64, created_at=stamp(NOW+10))
-        self.jobs = dict(total_count=1, jobs=[dict(id=1, name='laboratory (synthetic)',
+        self.jobs = dict(total_count=1, jobs=[dict(id=1, name='laboratory (ubuntu, noble, amd64)',
                           run_id=1, head_sha='a'*40, conclusion='success', status='completed',
                           started_at=stamp(NOW-70), completed_at=stamp(NOW+5))])
         self.enterContext(patch('v2.provenance.code_identity', return_value='b'*64))
@@ -127,6 +127,10 @@ class Provenance(unittest.TestCase):
     def test_modified_archive(self):
         self.archive['sha256'] = 'f'*64
         self.assertTrue(check(self.record, self.archive, self.get))
+
+    def test_another_distribution_job_cannot_attest_this_artifact(self):
+        self.jobs['jobs'][0]['name']='laboratory (ubuntu, jammy, amd64)'
+        self.assertTrue(check(self.record,self.archive,self.get))
 
     def test_development_ref(self):
         self.run['head_branch'] = 'feature/evidence-v2'

@@ -286,6 +286,8 @@ def one(args, distro, accel, exercise_guest=exercise):
     ok = False
     try:
         image(distro, work, report)
+        if getattr(args,"expected_image_sha256",None) and report['image_sha256'] != args.expected_image_sha256:
+            raise ValueError('fresh guest image differs from exact reproduction source')
         report["stage"] = "boot"
         guest = Guest(work, accel)
         exercise_guest(guest, args, distro, report, out)
@@ -340,8 +342,11 @@ def main():
     parser.add_argument("--collect-v2", action="store_true", help="fresh raw controls in the disposable Actions guest")
     parser.add_argument("--candidate-request", type=Path, help="explicit operator request for disposable CLI execution")
     parser.add_argument("--signer", action="append", default=[])
+    parser.add_argument("--expected-image-sha256")
     parser.add_argument("--scenario", choices=["smoke", "full", "migration", "recovery"], default="full")
     args = parser.parse_args()
+    if args.expected_image_sha256 and not re.fullmatch('[0-9a-f]{64}',args.expected_image_sha256):
+        parser.error('invalid independently expected image digest')
     if args.candidate_request and (os.getenv("GITHUB_ACTIONS") != "true" or not args.signer
                                   or not all(re.fullmatch(r'(?:[A-F0-9]{40}|[A-F0-9]{64})', s) for s in args.signer)):
         parser.error("candidate execution requires a disposable Actions runner and independent signing policy")

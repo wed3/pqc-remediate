@@ -479,7 +479,7 @@ class SignedOrigin(unittest.TestCase):
             records=[]
             for i in range(2):
                 work=root/str(i);work.mkdir()
-                record,_,_=complete(work,epoch+i*200,str(i+1),'guest-'+str(i+1)*32,policy,sign,epoch-1000)
+                record,_,_=complete(work,epoch+i*200,str(i+1),'guest-'+str(i+1)*32,policy,sign,epoch-1000,[self.fingerprint])
                 records.append((work,record))
             records[1][1]['reproduction_of'] = digest(records[0][1])
             records[1][1]['identity']['workflow'] = '.github/workflows/evidence-reproduction.yml'

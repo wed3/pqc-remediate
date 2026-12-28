@@ -1,6 +1,8 @@
 """Synthetic archive retention and historical-time regressions; no installs."""
 
 import copy
+import hashlib
+import lzma
 from email.utils import formatdate
 from pathlib import Path
 import tempfile
@@ -38,14 +40,16 @@ def provisioned(directory, epoch=NOW, run='1', experiment='guest-'+'1'*32, signe
             name, arch = a['package'].split(':')
             source = 'openssh' if name.startswith('openssh') else 'openssl'
             paragraphs.append(f'Package: {name}\nVersion: {a["version"]}\nArchitecture: {arch}\n'
-                f'Source: {source}\nSHA256: {a["sha256"]}\nSize: {a["size"]}\nFilename: pool/test.deb\n')
+                f'Source: {source}\nSHA256: {a["sha256"]}\nSize: {a["size"]}\nFilename: pool/{name}_{a["version"]}_{arch}.deb\n')
         index = put('\n'.join(paragraphs).encode(), 'application/vnd.debian.packages')
         # The two executions retain the same signed repository snapshots; their
         # guest-specific provisioning commands and receipt timestamps differ.
         meta = dict(Origin='Ubuntu', Codename='noble', Suite='noble-updates',
             Architectures='amd64 arm64', Components='main', Date=formatdate(snapshot_epoch-120, usegmt=True),
             **{'Valid-Until': formatdate(historical_expires if historical else snapshot_epoch+86400, usegmt=True),
-               'SHA256': f'{index} {record["artifacts"][index]["size"]} main/binary-amd64/Packages'})
+               'SHA256': f'{index} {record["artifacts"][index]["size"]} main/binary-amd64/Packages\n'
+                   + f' {hashlib.sha256(lzma.compress((Path(directory)/index).read_bytes())).hexdigest()} '
+                   + f'{len(lzma.compress((Path(directory)/index).read_bytes()))} main/binary-amd64/Packages.xz'})
         cleartext = ''.join(k+': '+v+'\n' for k,v in meta.items()).encode()
         signed = signer(cleartext) if signer else cleartext
         metadata[signed] = (meta, ['A'*40])

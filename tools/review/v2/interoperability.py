@@ -3,8 +3,10 @@
 import ipaddress
 import re
 from types import SimpleNamespace
+from inputs import decode
+from .protocol import canonical, digest
 
-from .measurements import command, inventory, ssh_result, tls_result, four_states
+from .measurements import command, inventory, ssh_result, tls_result, four_states, runtime
 
 ROLES = ('original','upgraded','reference')
 
@@ -44,6 +46,17 @@ def collect_pair(recorder, client_role, server_role, server):
     remote_inventory = recorder.run('ssh_endpoint',[*base,
         "dpkg-query -W -f='${Package}:${Architecture}\\t${Version}\\t${db:Status-Status}\\n'"])
     local_inventory,_ = recorder.inventory()
+    client_runtime = recorder.runtime()
+    runtime_command = 'cd /opt/pqc && sudo env PYTHONPATH=tools/review python3 -B -m v2.endpoint_runtime --experiment '+server['guest']
+    server_runtime_receipt = recorder.run('ssh_endpoint',[*base,runtime_command])
+    runtime_raw = decode(recorder.objects[server_runtime_receipt])
+    authenticated(runtime_raw)
+    payload = decode(runtime_raw['stdout'].encode())
+    if payload.get('experiment') != server['guest'] or set(payload.get('objects',{})) != set(payload.get('artifacts',{})):
+        raise ValueError('endpoint runtime guest or payload differs')
+    for key,value in payload['objects'].items():
+        if recorder.put(value) != key or recorder.artifacts[key] != payload['artifacts'][key]:
+            raise ValueError('endpoint runtime object digest/size mismatch')
     ssh = recorder.run('ssh_connection',[*base,"printf 'pqc-v2-ok\\n'"])
     import json
     supported = recorder.run('ssh_supported')
@@ -56,10 +69,12 @@ def collect_pair(recorder, client_role, server_role, server):
     tls = recorder.run('tls_connection',tls_base,request)
     forced_tls = {a:recorder.run('tls_connection',[*tls_base,'-groups',a],request)
                   for a in ('X25519','X25519MLKEM768','SecP256r1MLKEM768','SecP384r1MLKEM1024')}
-    return dict(schema=2,kind='independent_endpoint_pair',client_role=client_role,server_role=server_role,
+    result = dict(schema=2,kind='independent_endpoint_pair',client_role=client_role,server_role=server_role,
         client=recorder.experiment,server=server['guest'],client_inventory=local_inventory,
         server_identity=identity,server_inventory=remote_inventory,ssh=ssh,tls=tls,
         forced_ssh=forced_ssh,forced_tls=forced_tls)
+    result.update(client_runtime=client_runtime,server_runtime=payload['root'],server_runtime_receipt=server_runtime_receipt)
+    return result
 
 
 def verify(objects):
@@ -77,7 +92,8 @@ def verify(objects):
     for reference in item['pairs']:
         pair = objects.json(reference)
         if set(pair) != {'schema','kind','client_role','server_role','client','server','client_inventory',
-                          'server_identity','server_inventory','ssh','tls','forced_ssh','forced_tls'} or pair['schema'] != 2 or pair['kind'] != 'independent_endpoint_pair':
+                          'server_identity','server_inventory','ssh','tls','forced_ssh','forced_tls',
+                          'client_runtime','server_runtime','server_runtime_receipt'} or pair['schema'] != 2 or pair['kind'] != 'independent_endpoint_pair':
             raise ValueError('invalid endpoint pair')
         a,b = pair['client_role'],pair['server_role']
         if a not in ROLES or b not in ROLES or (a,b) in seen:
@@ -92,6 +108,7 @@ def verify(objects):
         client_packages = inventory(view,pair['client_inventory'])
         if client_packages != record['transaction']['before' if a=='original' else 'after']:
             raise ValueError('client package transaction differs')
+        runtime(view,pair['client_runtime'],client_packages)
         identity = command(view,pair['server_identity'],'ssh_endpoint')
         remote = command(view,pair['server_inventory'],'ssh_endpoint')
         for raw in (identity,remote):
@@ -110,6 +127,24 @@ def verify(objects):
                 packages[fields[0]] = fields[1]
         if packages != record['transaction']['before' if b=='original' else 'after']:
             raise ValueError('remote installed package closure differs')
+        remote_runtime = command(view,pair['server_runtime_receipt'],'ssh_endpoint')
+        authenticated(remote_runtime)
+        payload = decode(remote_runtime['stdout'].encode())
+        if (remote_runtime['argv'] != [*identity['argv'][:-1],
+                'cd /opt/pqc && sudo env PYTHONPATH=tools/review python3 -B -m v2.endpoint_runtime --experiment '+pair['server']]
+                or set(payload) != {'schema','kind','experiment','root','artifacts','objects'}
+                or payload['schema'] != 2 or payload['kind'] != 'endpoint_runtime'
+                or payload['experiment'] != pair['server'] or payload['root'] != pair['server_runtime']
+                or set(payload['objects']) != set(payload['artifacts'])
+                or any(value.get('kind') == 'command' and not
+                       remote_runtime['started'] <= value['started'] <= value['completed'] <= remote_runtime['completed']
+                       for value in payload['objects'].values())
+                or any(digest(value) != key or canonical(value) != objects.read(key)
+                       or payload['artifacts'][key] != record['artifacts'][key] for key,value in payload['objects'].items())):
+            raise ValueError('authenticated endpoint runtime payload differs from retained proof')
+        server_view = SimpleNamespace(manifest=dict(record,identity=dict(record['identity'],experiment=pair['server'])),
+                                      json=objects.json,read=objects.read)
+        runtime(server_view,pair['server_runtime'],packages)
         ssh = ssh_result(view,pair['ssh'])
         tls = tls_result(view,pair['tls'])
         for protocol, negotiated in (('ssh',ssh),('tls',tls)):

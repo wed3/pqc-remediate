@@ -25,7 +25,8 @@ CLI = './linux/pqc-check.sh'
 
 
 def validate_request(request):
-    if (not isinstance(request,dict) or set(request) != {'schema','synthetic','requested','lab_records'}
+    if (not isinstance(request,dict) or not {'schema','synthetic','requested','lab_records'} <= request.keys()
+            or set(request)-{'schema','synthetic','requested','lab_records','expected_before'}
             or type(request['schema']) is not int or request['schema'] != 2 or request['synthetic'] is not False
             or not isinstance(request['requested'],dict) or not request['requested']
             or not isinstance(request['lab_records'],list) or not request['lab_records']):
@@ -38,6 +39,8 @@ def validate_request(request):
 
 def invoke(recorder, label, apply=False, answer='NO', rollback=False):
     guard(recorder.experiment,privileged=True)
+    if label not in {'initial-refusal','plan','decline','package-failure','apply','repeat','rollback'}:
+        raise ValueError('fixed guest CLI receipt label required')
     before_key, _ = recorder.inventory()
     target = WORK/(label+'.json')
     if target.exists() or target.is_symlink():
@@ -70,6 +73,8 @@ def execute(recorder, request, signers):
     if ADMIN.exists() or ADMIN.is_symlink() or WORK.exists() or WORK.is_symlink():
         raise ValueError('fresh guest without administrator lab evidence required')
     plan = capture(recorder,request['requested'],signers)
+    if 'expected_before' in request and plan['before'] != request['expected_before']:
+        raise ValueError('fresh guest does not match independently requested original full inventory')
     expected = {a['package']:dict(version=a['version'],sha256=a['sha256']) for a in plan['archives']}
     if any(r.get('transaction') != expected for r in request['lab_records']):
         raise ValueError('operator lab records do not match actual signed resolver closure')
