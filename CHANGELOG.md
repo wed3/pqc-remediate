@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+* Added an explicitly authorized per-destination [SSH client preference file](docs/ssh-client-preference.md),
+  with supported SNTRUP fallback, policy refusal, validation and removal.
+  System and user SSH configuration and default CLI behavior stay intact.
+
 * Added a strict, separate [v2 observation protocol](docs/evidence-v2.md), bounded
   content-addressed proof reading and independent retained package-origin checks.
   Missing guest, resolver, provenance and reproduction proof stays visible.

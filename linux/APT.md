@@ -374,3 +374,7 @@ it from per-algorithm results, and regenerate the existing expanded schema
 for distribution. Trigger new isolated observations on signed index changes
 and before expiry. Keep explicit review for each new hash. Record provider
 and kernel constraints where relevant before extending portability.
+
+For configuration-only client preference findings, the separate
+[explicit SSH client file](../docs/ssh-client-preference.md) can prefer an
+already allowed hybrid without a package transaction or server change.
