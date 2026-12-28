@@ -143,9 +143,10 @@ def plan(destination, user=None, system=Path('/etc/ssh/ssh_config'),
 
 
 def confirm(action):
-    with open('/dev/tty', 'r+', encoding='utf-8') as tty:
+    with open('/dev/tty', 'w', encoding='utf-8') as tty:
         tty.write(f'Type {action} to authorize this separate SSH configuration file: ')
         tty.flush()
+    with open('/dev/tty', 'r', encoding='utf-8') as tty:
         if tty.readline().strip() != action:
             raise ValueError('authorization declined')
 

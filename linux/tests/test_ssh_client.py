@@ -4,7 +4,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, mock_open, call
 
 spec = importlib.util.spec_from_file_location('ssh_preference', Path(__file__).parents[1] / 'pqc-ssh-client.py')
 ssh = importlib.util.module_from_spec(spec)
@@ -31,6 +31,13 @@ class Preference(unittest.TestCase):
 
     def plan(self):
         return ssh.plan('example.invalid', self.user, self.system, self.dropins)
+
+    def test_terminal_uses_separate_streams(self):
+        terminal = mock_open(read_data='CONFIGURE\n')
+        with patch('builtins.open', terminal):
+            ssh.confirm('CONFIGURE')
+        self.assertEqual(terminal.call_args_list, [
+            call('/dev/tty', 'w', encoding='utf-8'), call('/dev/tty', 'r', encoding='utf-8')])
 
     def test_sntrup_fallback(self):
         p = self.plan()
