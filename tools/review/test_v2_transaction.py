@@ -77,3 +77,11 @@ class Transactions(unittest.TestCase):
         with patch('v2.transaction.newer', return_value=False):
             with self.assertRaises(ValueError):
                 verify(Objects(self.root, self.record))
+
+    def test_raw_resolver_options_rejected_before_version_tool(self):
+        self.text = self.text.replace('(2 Synthetic:', '(--configure Synthetic:')
+        self.simulate()
+        with patch('v2.transaction.newer') as compare:
+            with self.assertRaises(ValueError):
+                verify(Objects(self.root,self.record))
+            compare.assert_not_called()

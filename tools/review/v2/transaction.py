@@ -26,6 +26,8 @@ def changes(text, before_inventory, allowed_architecture):
         if not match:
             raise ValueError('unrecognized resolver change')
         name, arch, before, after, index_arch = match.groups()
+        if not re.fullmatch(r'[0-9][a-zA-Z0-9.+:~\-]{0,127}',after):
+            raise ValueError('invalid resolver version operand')
         architecture = arch or index_arch
         package = name+':'+architecture
         if (package in found or architecture not in (allowed_architecture, 'all')
