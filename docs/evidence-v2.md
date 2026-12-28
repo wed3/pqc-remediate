@@ -96,3 +96,93 @@ No v2 observation is currently production eligible. Guest acceptance, independen
 provenance, resolver replay, reproduction and promotion need separate verification
 before any readiness claim. Bookworm backports stay suspended and the policy
 review deadline stays 27 March 2027.
+
+## Raw control collection
+
+The VM acceptance workflow has an explicit `collect_v2` input. It records the
+actual Actions job ID in a separate read-only API step, then drops API credentials
+before starting the guest driver. Only the designated guest with its generated
+DMI identity and `/opt/pqc` working directory can run `v2.collect`. The controller
+binds the official image URL and a SHA256 of its downloaded bytes in addition to
+the existing official HTTPS checksum verification. No host package manager or
+host SSH configuration is involved.
+
+This collector currently measures repeated original-configuration controls,
+without a package transaction or configuration intervention. It does not convert
+old observations or claim a four-state causal improvement. It records real command
+exit codes and bounded stdout/stderr for inventory, algorithm queries, effective
+policy, SSH authentication, verified TLS requests and runtime ownership. Private
+keys and credential files are never supporting objects. Unsupported commands and
+failed ownership lookups retain their failures. Acceptance requirements that this
+collector does not measure are explicit `unmeasured` supporting objects.
+
+The controller checks the returned ZIP with the bounded bundle reader and writes
+only a fixed manifest filename and digest-named objects into a new artifact
+directory. The separate `evidence-v2-DISTRO` artifact contains those data files,
+not code. Download the original ZIP using its numeric artifact ID as its filename:
+
+```sh
+python3 -B tools/review/review_v2.py --bundle ARTIFACT_ID.zip \
+  --output review-v2.json --verify-github
+```
+
+Development branch artifacts remain untrusted. Authenticity checks require the
+fixed repository, successful trusted-main run and jobs, exact attempt, measurement
+job, execution interval, workflow, source-code digest and API archive digest. A
+matching local hash cannot replace these API checks.
+
+## Supporting command records and causal review
+
+A command object contains only `schema=2`, `kind=command`, `experiment`,
+`operation`, `argv`, `started`, `completed`, `exit`, `stdout` and `stderr`.
+The reviewer never executes `argv`. Operations bind command families and raw
+records to the guest and observation interval. Each state object names its phase,
+configuration object, inventory command, SSH/TLS measurements and runtime proof.
+Four-state parsing checks measured inventories against original/updated packages
+and checks configuration equivalence at both package versions. The existing
+classifier is reused with independent SSH and TLS outcomes. Successful SSH needs
+host-key checking, authentication, exit success and the fixed application marker.
+Successful TLS needs certificate and hostname verification, the negotiated group
+and HTTP application success. Unsupported formats remain inconclusive.
+
+Runtime checks compare linked SSL/crypto libraries, package ownership and live
+service mappings with the full measured inventory. Missing, unmanaged, ambiguous
+or deleted mappings fail. These records are claims until provenance is verified;
+they are not independent proof against a compromised runner or measurement code.
+The current parser is conservative about distribution path aliases and OpenSSL
+group-list formats; original raw bytes remain available for later review.
+
+## Reproduction matching
+
+```sh
+python3 -B tools/review/review_v2.py --bundle ORIGINAL_ID.zip \
+  --reproduction-bundle REPRODUCTION_ID.zip --output matched.json --verify-github
+```
+
+The source digest link, source implementation, policy, distribution, architecture,
+baseline, image, starting inventory, exact candidate and baseline archives,
+dependency closure and signed metadata must match. Reproduction needs a later
+separate workflow run and a different provisioned guest. Copies of command/state
+objects, retries and copies of the same artifact cannot qualify. Recomputed
+outcomes and runtime relationships must agree; contradictions remain visible.
+Both artifacts require independent provenance. A matching independent claim is
+still separate from operational acceptance, resolver replay and human review.
+Synthetic fixtures never authorize production preparation.
+
+## Remaining implementation limits
+
+There is no automatic approval or evidence writer. Complete resolver replay,
+production CLI package acceptance and recovery receipts, independent endpoint
+qualification, targeted v2 reproduction execution and a fully verified proposed
+production record are still missing. Readiness remains blocked by those specific
+requirements. Synthetic tests currently cover manifest/origin handling, raw
+causal recomputation and reproduction matching; they do **not** yet demonstrate
+the complete production positive path. No genuine qualifying transaction or
+production authorization is established by these changes.
+
+Retained-origin verification currently requires baseline and candidate archives
+to be present in the retained authenticated indexes and accepts one snapshot per
+suite. It does not yet support expired baseline metadata with a separately bound
+historical provisioning time. Expired metadata cannot authorize new installations.
+The signing test generates an ephemeral synthetic key in CI; it is skipped only
+when the local sandbox cannot start gpg-agent and is mandatory in CI.

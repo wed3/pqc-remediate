@@ -1,0 +1,57 @@
+"""Exact structural reproduction matching, separate from provenance and approval."""
+
+from .protocol import digest
+from .measurements import four_states
+
+
+def binding(record):
+    tx = record['transaction']
+    return dict(commit=record['identity']['commit'], code=record['identity']['measurement_code'],
+                policy=record['identity']['policy'], environment=record['environment'],
+                before=tx['before'], after=tx['after'],
+                archives=sorted(tx['archives'], key=lambda a: a['package']),
+                baseline_archives=sorted(tx['baseline_archives'], key=lambda a: a['package']),
+                repositories=sorted(record['repositories']))
+
+
+def compare(source, reproduction):
+    """Match measured bytes and identities; callers must authenticate both bundles.
+
+    A match is never production eligibility. In particular synthetic matches are
+    useful tests but remain excluded from real preparation. Copies and retries
+    cannot qualify by acquiring different timestamps or run labels.
+    """
+    a, b = source.manifest, reproduction.manifest
+    result = dict(state='reproduction_failed', matches=False, production_authorized=False,
+                  source=digest(a), reproduction=digest(b), provenance='unverified', findings=[])
+    try:
+        source.verify_all()
+        reproduction.verify_all()
+        if (getattr(source, 'archive', None) and getattr(reproduction, 'archive', None)
+                and source.archive['sha256'] == reproduction.archive['sha256']):
+            raise ValueError('same source artifact')
+        if (a['identity']['run'] == b['identity']['run']
+                or a['identity']['experiment'] == b['identity']['experiment']
+                or a['identity']['completed'] >= b['identity']['started']
+                or b['identity']['completed'] >= a['identity']['expires']
+                or b['reproduction_of'] != digest(a)
+                or b['identity']['workflow'] != '.github/workflows/evidence-reproduction.yml'):
+            raise ValueError('fresh linked execution not established')
+        if binding(a) != binding(b):
+            raise ValueError('reproduction environment, source, dependency or repository binding differs')
+        measured, repeated = four_states(source), four_states(reproduction)
+        if measured != repeated:
+            result['state'] = 'conflicting_evidence'
+            result['findings'].append('equivalent bound experiment produced contradictory measurements')
+            return result
+        # Command records include experiment identity. Reusing any measured state
+        # object across distinct guests is a copy, regardless of its run label.
+        if set(a['states'].values()) & set(b['states'].values()):
+            raise ValueError('reused measurement source')
+        result.update(state='matching_reproduction_claim', matches=True, outcomes=measured['outcomes'])
+        if a['synthetic'] or b['synthetic']:
+            result['findings'].append('synthetic fixtures cannot enter production preparation')
+        return result
+    except (KeyError, TypeError, ValueError, OSError):
+        result['findings'].append('exact independent reproduction proof did not validate')
+        return result

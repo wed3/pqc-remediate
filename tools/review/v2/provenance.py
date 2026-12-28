@@ -4,7 +4,8 @@ import re
 import subprocess
 
 from github import api
-from provenance import check as legacy_check
+from provenance import timestamp
+from github import REPO
 from .protocol import ROOT, digest
 
 
@@ -47,22 +48,41 @@ def code_identity(commit):
 
 def check(record, archive, get=api):
     identity = record['identity']
-    # Reuse the original immutable repository/ref/artifact API checks. No imported
-    # metadata is substituted for independently fetched responses.
-    view = dict(commit=identity['commit'], workflow=identity['run'],
-                run_attempt=identity['attempt'], timestamp=identity['completed'])
-    if record['reproduction_of'] is not None:
-        # A v2 reproduction names a source manifest digest, not a legacy run ID.
-        # The source-run relation needs a separate independently verified bundle.
-        return ['v2 reproduction source-run binding not implemented']
-    missing = legacy_check(view, archive, get)
+    if not archive or not re.fullmatch(r'[1-9][0-9]{0,19}\.zip', archive['name']):
+        return ['original bundle must be named with its independently checked artifact ID']
     try:
         run = get('actions/runs/'+identity['run'])
+        artifact = get('actions/artifacts/'+archive['name'][:-4])
         jobs = get(f"actions/runs/{identity['run']}/attempts/{identity['attempt']}/jobs?per_page=100")
-        if (run['path'] != identity['workflow']
-                or not any(j['id'] == identity['job'] for j in jobs['jobs'])
-                or code_identity(identity['commit']) != identity['measurement_code']):
-            missing.append('v2 source/workflow/job identity failed')
-    except (KeyError, TypeError, ValueError, OSError, UnicodeError, subprocess.SubprocessError):
-        missing.append('v2 source/workflow/job identity unavailable')
-    return missing
+        workflow = identity['workflow']
+        expected = {'.github/workflows/compatibility-testing.yml': 'laboratory (',
+                    '.github/workflows/evidence-reproduction.yml': 'reproduce',
+                    '.github/workflows/vm-acceptance.yml': 'virtual ('}
+        job = next(j for j in jobs['jobs'] if j['id'] == identity['job'])
+        valid = (
+            run['repository']['full_name'] == run['head_repository']['full_name'] == REPO
+            and run['head_branch'] == 'main'
+            and run['path'] == workflow and workflow in expected
+            and run['event'] in ('schedule', 'workflow_dispatch', 'push')
+            and run['head_sha'] == identity['commit']
+            and run['run_attempt'] == identity['attempt']
+            and run['status'] == 'completed' and run['conclusion'] == 'success'
+            and timestamp(run['run_started_at']) <= identity['started'] <= identity['completed']
+            <= timestamp(artifact['created_at']) <= timestamp(run['updated_at'])
+            and artifact['workflow_run']['id'] == int(identity['run'])
+            and artifact['workflow_run']['head_sha'] == identity['commit']
+            and artifact['expired'] is False
+            and artifact['digest'] == 'sha256:'+archive['sha256']
+            and 0 < jobs['total_count'] == len(jobs['jobs']) <= 100
+            and all(j['conclusion'] == 'success' and j['status'] == 'completed'
+                    and j['run_id'] == int(identity['run']) and j['head_sha'] == identity['commit']
+                    for j in jobs['jobs'])
+            and job['name'].startswith(expected[workflow])
+            and timestamp(job['started_at']) <= identity['started']
+            <= identity['completed'] <= timestamp(job['completed_at'])
+            and (workflow == '.github/workflows/evidence-reproduction.yml')
+                == (record['reproduction_of'] is not None)
+            and code_identity(identity['commit']) == identity['measurement_code'])
+        return [] if valid else ['v2 repository/workflow/ref/commit/attempt/job/archive/source binding failed']
+    except (KeyError, TypeError, ValueError, OSError, UnicodeError, StopIteration, subprocess.SubprocessError):
+        return ['v2 provenance unavailable or incomplete']

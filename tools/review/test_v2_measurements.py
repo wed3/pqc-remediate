@@ -14,14 +14,16 @@ from unittest.mock import patch
 C, M, X = 'curve25519-sha256', 'mlkem768x25519-sha256', 'X25519'
 
 
-def measurements(directory):
+def measurements(directory, epoch=NOW, run="1", experiment="guest-"+"1"*32):
     record, put = fixture(directory)
+    record['identity'].update(started=epoch-60, completed=epoch, expires=epoch+86400,
+                              run=run, experiment=experiment)
     for inventory in (record['environment']['inventory'], record['transaction']['before'], record['transaction']['after']):
         inventory['libssl3:amd64'] = '1'
     def command(operation, stdout='', stderr='', extra=(), status=0):
         return put(dict(schema=2, kind='command', experiment=record['identity']['experiment'],
                         operation=operation, argv=[*COMMANDS[operation], *extra],
-                        started=NOW-20, completed=NOW-10, exit=status, stdout=stdout, stderr=stderr))
+                        started=epoch-20, completed=epoch-10, exit=status, stdout=stdout, stderr=stderr))
 
     def connection(protocol, algorithm, requested=False):
         if protocol == 'ssh':

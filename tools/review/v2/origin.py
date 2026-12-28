@@ -7,6 +7,7 @@ No packages are installed and no archive-supplied commands are executed.
 
 import datetime as dt
 import hashlib
+import io
 from pathlib import Path
 import re
 import subprocess
@@ -94,6 +95,38 @@ def verify_repository(objects, reference, policy, fingerprints, now):
                 signers=signers, indexes=indexes, suite=repo['suite'])
 
 
+
+def package_entries(data, wanted):
+    """Bound control-paragraph count and allocation; retain requested tuples only."""
+    selected, seen = {}, set()
+    paragraph, size, count = [], 0, 0
+    def consume():
+        nonlocal count
+        if not paragraph:
+            return
+        count += 1
+        if count > 200000:
+            raise ValueError('package index entry budget exceeded')
+        entry = fields(''.join(paragraph))
+        key = tuple(entry.get(k) for k in ('Package', 'Version', 'Architecture'))
+        if None in key or key in seen:
+            raise ValueError('missing or duplicate package tuple')
+        seen.add(key)
+        if key in wanted:
+            selected[key] = entry
+    for line in io.StringIO(data.decode('utf-8')):
+        if line.strip():
+            size += len(line)
+            if size > 128*1024 or len(paragraph) >= 2048:
+                raise ValueError('package paragraph budget exceeded')
+            paragraph.append(line)
+        else:
+            consume()
+            paragraph, size = [], 0
+    consume()
+    return selected
+
+
 def verify_archives(objects, repositories, policy, now):
     """Verify every changed archive against its exact authenticated index entry."""
     record = objects.manifest
@@ -109,15 +142,9 @@ def verify_archives(objects, repositories, policy, now):
         index = repo['indexes'][archive['index']]
         name, arch = archive['package'].rsplit(':', 1)
         if archive['index'] not in parsed:
-            entries = {}
-            for paragraph in index.decode('utf-8').strip().split('\n\n'):
-                entry = fields(paragraph)
-                key = tuple(entry.get(k) for k in ('Package', 'Version', 'Architecture'))
-                # A duplicate exact tuple is ambiguous even if its hashes agree.
-                if key in entries:
-                    raise ValueError('duplicate package index entry')
-                entries[key] = entry
-            parsed[archive['index']] = entries
+            wanted = {(a['package'].rsplit(':', 1)[0], a['version'], a['package'].rsplit(':', 1)[1])
+                      for a in tx['archives'] + tx['baseline_archives'] if a['index'] == archive['index']}
+            parsed[archive['index']] = package_entries(index, wanted)
         entry = parsed[archive['index']].get((name, archive['version'], arch))
         if (entry is None or entry.get('SHA256') != archive['sha256']
                 or entry.get('Size') != str(archive['size'])):
@@ -139,6 +166,10 @@ def verify_archives(objects, repositories, policy, now):
 def verify(objects, policy, fingerprints, now):
     if objects.manifest['identity']['policy'] != digest(policy):
         raise ValueError('changed lifecycle policy')
+    identities = [tuple(objects.json(key).get(k) for k in ('url', 'suite', 'component'))
+                  for key in objects.manifest['repositories']]
+    if len(set(identities)) != len(identities):
+        raise ValueError('repeated repository suite')
     repositories = [verify_repository(objects, key, policy, fingerprints, now)
                     for key in objects.manifest['repositories']]
     archives = verify_archives(objects, repositories, policy, now)

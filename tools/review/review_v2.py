@@ -84,6 +84,7 @@ def main():
     source.add_argument('--bundle', type=Path, help='bounded ZIP containing manifest.json and objects/SHA256')
     parser.add_argument('--objects', type=Path)
     parser.add_argument('--verify-github', action='store_true')
+    parser.add_argument('--reproduction-bundle', type=Path)
     parser.add_argument('--output', required=True, type=Path)
     parser.add_argument('--now', type=int, default=None)
     parser.add_argument('--signer', action='append', default=[],
@@ -92,7 +93,7 @@ def main():
     try:
         if bool(args.manifest) != bool(args.objects):
             raise ValueError('manifest and objects must be supplied together')
-        paths = [p.absolute() for p in (args.manifest, args.objects, args.bundle, args.output) if p is not None]
+        paths = [p.absolute() for p in (args.manifest, args.objects, args.bundle, args.reproduction_bundle, args.output) if p is not None]
         if any(p.is_symlink() for path in paths for p in (path, *path.parents)):
             raise ValueError('symlink path')
         if any(args.output.absolute() == p or p in args.output.absolute().parents for p in paths[:-1]):
@@ -110,6 +111,25 @@ def main():
             missing = check(record, bundle.archive)
             result['checks']['github_provenance'] = 'verified' if not missing else 'unverified'
             result['gaps'].extend(missing)
+        if args.reproduction_bundle:
+            if bundle is None:
+                raise ValueError('reproduction matching requires original immutable bundles')
+            from v2.reproduction import compare
+            peer = Bundle(args.reproduction_bundle)
+            try:
+                compared = compare(bundle, peer)
+                if args.verify_github:
+                    from v2.provenance import check
+                    peer_missing = check(peer.manifest, peer.archive)
+                    if not missing and not peer_missing and compared['matches']:
+                        compared['provenance'] = 'verified'
+                        compared['state'] = 'matching_independent_reproduction'
+                    compared['findings'].extend(peer_missing)
+                result['checks']['reproduction'] = compared
+                if compared['state'] == 'conflicting_evidence':
+                    result['state'] = 'conflicting_evidence'
+            finally:
+                peer.close()
         if bundle:
             bundle.close()
         with args.output.open('xb') as stream:

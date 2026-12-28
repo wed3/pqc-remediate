@@ -13,7 +13,7 @@ from unittest.mock import patch
 import jsonschema
 
 from v2.protocol import Objects, canonical, digest, validate, ROOT
-from v2.origin import signed_release, verify_repository, verify_archives
+from v2.origin import signed_release, verify_repository, verify_archives, package_entries
 from review_v2 import review
 from v2.bundle import Bundle
 
@@ -187,6 +187,24 @@ class Protocol(unittest.TestCase):
         self.record['identity']['expires'] = NOW+31*86400
         with self.assertRaises(ValueError):
             validate(self.record)
+
+    def test_duplicate_package_tuple(self):
+        paragraph = b'Package: example\nVersion: 1\nArchitecture: amd64\n'
+        with self.assertRaises(ValueError):
+            package_entries(paragraph+b'\n'+paragraph, {('example', '1', 'amd64')})
+
+    def test_package_paragraph_budget(self):
+        with self.assertRaises(ValueError):
+            package_entries(b'Package: '+b'x'*(128*1024), set())
+
+    def test_missing_package_tuple(self):
+        with self.assertRaises(ValueError):
+            package_entries(b'Package: example\n', set())
+
+    def test_retains_only_requested_packages(self):
+        data = b'Package: one\nVersion: 1\nArchitecture: amd64\n\nPackage: two\nVersion: 1\nArchitecture: amd64\n'
+        result = package_entries(data, {('two', '1', 'amd64')})
+        self.assertEqual(set(result), {('two', '1', 'amd64')})
 
     def test_untrusted_signers(self):
         with self.assertRaises(ValueError):
