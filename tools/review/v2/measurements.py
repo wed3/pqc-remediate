@@ -23,6 +23,7 @@ COMMANDS = {
     'tls_connection': ('openssl', 's_client'),
     'library_linkage': ('ldd',),
     'library_owner': ('dpkg-query', '-S'),
+    'library_realpath': ('readlink', '-f'),
     'process_maps': ('cat',),
 }
 
@@ -208,14 +209,26 @@ def runtime(objects, key, packages):
             raise ValueError('incomplete library ownership')
         result = {}
         for path in paths:
-            receipt = command(objects, references[path], 'library_owner')
-            if receipt['argv'] != ['dpkg-query', '-S', path]:
+            reference = references[path]
+            target = path
+            if isinstance(reference, dict):
+                if set(reference) != {'realpath', 'owner'}:
+                    raise ValueError('invalid resolved ownership references')
+                resolution = command(objects, reference['realpath'], 'library_realpath')
+                lines = resolution['stdout'].splitlines()
+                if (resolution['argv'] != ['readlink', '-f', path] or len(lines) != 1
+                        or not re.fullmatch(r'/(?:usr/)?lib/\S+', lines[0])):
+                    raise ValueError('library realpath proof mismatch')
+                target = lines[0]
+                reference = reference['owner']
+            receipt = command(objects, reference, 'library_owner')
+            if receipt['argv'] != ['dpkg-query', '-S', target]:
                 raise ValueError('library ownership command mismatch')
             lines = receipt['stdout'].splitlines()
             if len(lines) != 1 or ': ' not in lines[0]:
                 raise ValueError('ambiguous library ownership')
             owner, reported = lines[0].split(': ', 1)
-            if reported != path or owner not in packages or not owner.startswith(('libssl3:', 'libssl3t64:')):
+            if reported != target or owner not in packages or not owner.startswith(('libssl3:', 'libssl3t64:')):
                 raise ValueError('unmanaged runtime library')
             result[path] = owner
         return result

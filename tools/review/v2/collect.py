@@ -74,12 +74,18 @@ class Recorder:
         return self.put(result)
 
     def runtime(self):
+        def owner(path):
+            realpath = self.run('library_realpath', [path])
+            resolution = json.loads(self.objects[realpath])
+            lines = resolution['stdout'].splitlines()
+            target = lines[0] if resolution['exit'] == 0 and len(lines) == 1 and lines[0].startswith('/') else path
+            return dict(realpath=realpath, owner=self.run('library_owner', [target]))
         binaries = {}
         for path in ('/usr/bin/openssl', '/usr/bin/ssh', '/usr/sbin/sshd', '/usr/sbin/nginx'):
             linkage = self.run('library_linkage', [path])
             text = json.loads(self.objects[linkage])['stdout']
             paths = re.findall(r'lib(?:ssl|crypto)\.so\S* => (/\S+)', text)
-            binaries[path] = dict(linkage=linkage, owners={p: self.run('library_owner', [p]) for p in paths})
+            binaries[path] = dict(linkage=linkage, owners={p: owner(p) for p in paths})
         services = {}
         for service in ('ssh', 'nginx'):
             pid = subprocess.check_output(['systemctl', 'show', '-p', 'MainPID', '--value', service],
@@ -89,7 +95,7 @@ class Recorder:
             maps = self.run('process_maps', [f'/proc/{pid}/maps'])
             text = json.loads(self.objects[maps])['stdout']
             paths = sorted(set(re.findall(r'(?m)^.*?(/\S*/lib(?:ssl|crypto)\.so\S*)\s*$', text)))
-            services[service] = dict(maps=maps, owners={p: self.run('library_owner', [p]) for p in paths})
+            services[service] = dict(maps=maps, owners={p: owner(p) for p in paths})
         return self.put(dict(schema=2, kind='runtime', binaries=binaries, services=services))
 
     def state(self, phase):

@@ -29,10 +29,12 @@ jobs:
         shell: bash
       - name: Validate workflow syntax with pinned actionlint source
         run: go run github.com/rhysd/actionlint/cmd/actionlint@03d0035246f3e81f36aed592ffb4bebf33a03106
-      - name: Test explicit client file in disposable Ubuntu
+      - name: Test explicit client policy in disposable distributions
         run: |
-          docker run --rm --mount type=bind,source="$PWD",target=/src,readonly ubuntu:22.04 \
-            bash /src/linux/tests/integration/preference.sh
+          for image in debian:12 debian:13 ubuntu:22.04 ubuntu:24.04 ubuntu:26.04; do
+            docker run --rm --mount type=bind,source="$PWD",target=/src,readonly "$image" \
+              bash /src/linux/tests/integration/preference.sh
+          done
       - if: always()
         run: |
           echo '### Offline checks' >> "$GITHUB_STEP_SUMMARY"

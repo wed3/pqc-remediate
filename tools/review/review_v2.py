@@ -102,6 +102,23 @@ def review(record, objects, now, signers=()):
         return result
 
 
+
+def record_provenance(result, missing):
+    """Record independent verifier output; never accepts imported trust fields."""
+    result['checks']['github_provenance'] = 'verified' if not missing else 'unverified'
+    result['gaps'].extend(missing)
+    if missing:
+        return
+    discharged = {GAPS[0]}
+    if result['checks'].get('measurements') == 'recomputed_from_untrusted_command_records':
+        result['checks']['measurements'] = 'recomputed_from_verified_provenance'
+        discharged.add(GAPS[3])
+    if isinstance(result['checks'].get('resolver_and_actual_transaction'), dict):
+        discharged.add(GAPS[2])
+    result['gaps'] = [gap for gap in result['gaps'] if gap not in discharged]
+    # Artifact authenticity is not operational acceptance or production approval.
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
@@ -134,8 +151,7 @@ def main():
                 raise ValueError('GitHub provenance requires the original immutable ZIP')
             from v2.provenance import check
             missing = check(record, bundle.archive)
-            result['checks']['github_provenance'] = 'verified' if not missing else 'unverified'
-            result['gaps'].extend(missing)
+            record_provenance(result, missing)
         if args.reproduction_bundle:
             if bundle is None:
                 raise ValueError('reproduction matching requires original immutable bundles')
@@ -154,6 +170,7 @@ def main():
                     if not missing and not peer_missing and compared['matches']:
                         compared['provenance'] = 'verified'
                         compared['state'] = 'matching_independent_reproduction'
+                        result['gaps'] = [g for g in result['gaps'] if g != GAPS[7]]
                     compared['findings'].extend(peer_missing)
                 result['checks']['reproduction'] = compared
                 if compared['state'] == 'conflicting_evidence':

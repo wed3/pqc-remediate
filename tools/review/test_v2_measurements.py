@@ -148,6 +148,32 @@ class Measurements(unittest.TestCase):
         with self.assertRaises(ValueError):
             four_states(self.store())
 
+    def test_explicit_library_alias_proof(self):
+        for phase in 'ABCD':
+            def resolve(d):
+                runtime = self.store().json(d['runtime'])
+                for data in runtime['binaries'].values():
+                    for path in list(data['owners']):
+                        physical = path.replace('/usr/lib/', '/usr/lib/physical/')
+                        data['owners'][path] = dict(
+                            realpath=self.command('library_realpath', physical+'\n', extra=[path]),
+                            owner=self.command('library_owner', 'libssl3:amd64: '+physical+'\n', extra=[physical]))
+                d['runtime'] = self.put(runtime)
+            self.alter(phase, resolve)
+        self.assertTrue(four_states(self.store())['runtime_verified'])
+
+    def test_forged_library_alias_rejected(self):
+        def resolve(d):
+            runtime = self.store().json(d['runtime'])
+            data = next(iter(runtime['binaries'].values()))
+            path = next(iter(data['owners']))
+            data['owners'][path] = dict(realpath=self.command('library_realpath', '/elsewhere\n', extra=[path]),
+                                       owner=data['owners'][path])
+            d['runtime'] = self.put(runtime)
+        self.alter('A', resolve)
+        with self.assertRaises(ValueError):
+            four_states(self.store())
+
     def test_wrong_inventory(self):
         self.alter('C', lambda d: d.update(inventory=self.command('inventory',
                    'openssh-client:amd64\t0\tinstalled\n')))

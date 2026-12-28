@@ -14,7 +14,7 @@ import jsonschema
 
 from v2.protocol import Objects, canonical, digest, validate, ROOT
 from v2.origin import signed_release, verify_repository, verify_archives, package_entries
-from review_v2 import review
+from review_v2 import review, record_provenance, GAPS
 from v2.bundle import Bundle
 
 NOW = 1798329600
@@ -85,6 +85,15 @@ class Protocol(unittest.TestCase):
     def test_policy_hash_change_blocks_without_signers(self):
         self.record['identity']['policy'] = 'f'*64
         self.assertEqual(review(self.record, self.root, NOW)['state'], 'blocked_security_lifecycle')
+
+    def test_provenance_cannot_replace_operational_acceptance(self):
+        result = review(self.record, self.root, NOW)
+        record_provenance(result, [])
+        self.assertEqual(result['checks']['github_provenance'], 'verified')
+        self.assertNotIn(GAPS[0], result['gaps'])
+        self.assertIn(GAPS[4], result['gaps'])
+        self.assertFalse(result['production_authorized'])
+        self.assertEqual(result['state'], 'incomplete_evidence')
 
     def test_review_remains_incomplete(self):
         report = review(self.record, self.root, NOW)
@@ -194,6 +203,12 @@ class Protocol(unittest.TestCase):
     def test_changed_architecture(self):
         self.record['environment']['architecture'] = 'arm64'
         with self.assertRaises(ValueError):
+            validate(self.record)
+
+    def test_version_cannot_be_a_tool_option(self):
+        self.record['transaction']['after']['openssh-client:amd64'] = '--configure'
+        self.record['transaction']['archives'][0]['version'] = '--configure'
+        with self.assertRaises(jsonschema.ValidationError):
             validate(self.record)
 
     def test_starting_inventory(self):
