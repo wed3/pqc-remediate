@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Data-only v2 review. No writer, approval or production authorization interface."""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import time
+
+import jsonschema
+
+from inputs import decode, read_file
+from v2.protocol import Objects, ROOT, canonical, digest
+from v2 import origin
+
+GAPS = (
+    'independent GitHub artifact, workflow, attempt and job provenance',
+    'official image identity and separately provisioned guest attestation',
+    'independent complete resolver replay and actual installed inventory',
+    'authenticated four-state measurement and runtime ownership verification',
+    'production CLI refusal, confirmation, revalidation and recovery acceptance',
+    'administrator policy, health, continuity, reboot, repeat and rollback acceptance',
+    'independent authenticated cross-version SSH and verified TLS interoperability',
+    'independent reproduction in a separate guest and separate workflow execution',
+)
+
+
+def review(record, objects, now, signers=()):
+    """Only verified origin results are conclusions; all other claims stay unverified."""
+    result = dict(schema=2, observation=digest(record), state='invalid_evidence',
+                  production_authorized=False, writer_enabled=False, proposals=[], gaps=[],
+                  checks={}, synthetic=record.get('synthetic') is True)
+    try:
+        store = Objects(objects, record)
+        store.verify_all()
+        identity = record['identity']
+        if now < identity['completed']:
+            raise ValueError('future evidence')
+        result['checks']['object_integrity'] = 'verified'
+        result['checks']['content_provenance'] = 'unverified'
+        result['expires'] = identity['expires']
+        result['expires_in_seconds'] = identity['expires'] - now
+        result['gaps'] = list(GAPS)
+        if record['synthetic']:
+            result['gaps'].insert(0, 'synthetic evidence is test-only and cannot be promoted')
+        if identity['expires'] <= now:
+            result['state'] = 'expired_evidence'
+            return result
+        result['state'] = 'incomplete_evidence'
+        if not signers:
+            result['gaps'].insert(0, 'independently reviewed distribution signing fingerprints missing')
+            return result
+        policy = json.loads((ROOT / 'compatibility/distributions.json').read_text())
+        chain = origin.verify(store, policy, signers, now)
+        result['checks']['package_origin'] = chain
+        if not chain['current_eligible']:
+            result['state'] = 'blocked_security_lifecycle'
+        # No readiness inference from self-reported measurement or acceptance JSON.
+        return result
+    except (ValueError, KeyError, TypeError, OSError, UnicodeError,
+            RecursionError, subprocess.SubprocessError, jsonschema.ValidationError):
+        result['state'] = 'invalid_evidence'
+        result['gaps'] = ['manifest or supporting proof verification failed']
+        return result
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--manifest', required=True, type=Path)
+    parser.add_argument('--objects', required=True, type=Path)
+    parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--now', type=int, default=None)
+    parser.add_argument('--signer', action='append', default=[],
+                        help='reviewer-trusted primary distribution signing fingerprint; never import from evidence')
+    args = parser.parse_args()
+    try:
+        paths = [p.absolute() for p in (args.manifest, args.objects, args.output)]
+        if any(p.is_symlink() for path in paths for p in (path, *path.parents)):
+            raise ValueError('symlink path')
+        if any(args.output.absolute() == p or p in args.output.absolute().parents for p in paths[:2]):
+            raise ValueError('input/output overlap')
+        record = decode(read_file(args.manifest, 2*1024**2))
+        if not isinstance(record, dict):
+            raise ValueError('manifest must be an object')
+        result = review(record, args.objects, int(time.time()) if args.now is None else args.now, args.signer)
+        with args.output.open('xb') as stream:
+            stream.write(canonical(result) + b'\n')
+    except (ValueError, OSError, RecursionError):
+        parser.exit(2, 'v2 input or output rejected\n')
+
+
+if __name__ == '__main__':
+    main()

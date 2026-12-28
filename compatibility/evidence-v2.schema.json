@@ -1,0 +1,402 @@
+{
+  "$defs": {
+    "inventory": {
+      "additionalProperties": {
+        "maxLength": 128,
+        "pattern": "^[a-zA-Z0-9.+:~\\-]+$",
+        "type": "string"
+      },
+      "maxProperties": 4096,
+      "minProperties": 1,
+      "propertyNames": {
+        "pattern": "^[a-z0-9.+-]+:(amd64|arm64|all)$"
+      },
+      "type": "object"
+    },
+    "object": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "acceptance": {
+      "additionalProperties": false,
+      "properties": {
+        "administrator_policy": {
+          "$ref": "#/$defs/object"
+        },
+        "cli": {
+          "$ref": "#/$defs/object"
+        },
+        "continuity": {
+          "$ref": "#/$defs/object"
+        },
+        "fresh_connections": {
+          "$ref": "#/$defs/object"
+        },
+        "interoperability": {
+          "$ref": "#/$defs/object"
+        },
+        "post_health": {
+          "$ref": "#/$defs/object"
+        },
+        "pre_health": {
+          "$ref": "#/$defs/object"
+        },
+        "reboot": {
+          "$ref": "#/$defs/object"
+        },
+        "recovery": {
+          "$ref": "#/$defs/object"
+        },
+        "repeat": {
+          "$ref": "#/$defs/object"
+        },
+        "rollback": {
+          "$ref": "#/$defs/object"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/object"
+        }
+      },
+      "required": [
+        "pre_health",
+        "post_health",
+        "continuity",
+        "fresh_connections",
+        "reboot",
+        "repeat",
+        "rollback",
+        "recovery",
+        "snapshot",
+        "administrator_policy",
+        "cli",
+        "interoperability"
+      ],
+      "type": "object"
+    },
+    "artifacts": {
+      "additionalProperties": {
+        "additionalProperties": false,
+        "properties": {
+          "media": {
+            "enum": [
+              "application/json",
+              "text/plain",
+              "application/vnd.debian.binary-package",
+              "application/vnd.debian.inrelease",
+              "application/vnd.debian.packages"
+            ]
+          },
+          "size": {
+            "maximum": 67108864,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "size",
+          "media"
+        ],
+        "type": "object"
+      },
+      "maxProperties": 256,
+      "propertyNames": {
+        "pattern": "^[0-9a-f]{64}$",
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "environment": {
+      "additionalProperties": false,
+      "properties": {
+        "architecture": {
+          "enum": [
+            "amd64",
+            "arm64"
+          ]
+        },
+        "baseline": {
+          "enum": [
+            "stock",
+            "updated",
+            "cloud"
+          ]
+        },
+        "configuration": {
+          "$ref": "#/$defs/object"
+        },
+        "distro": {
+          "enum": [
+            "debian",
+            "ubuntu"
+          ]
+        },
+        "execution": {
+          "enum": [
+            "kvm",
+            "tcg",
+            "native_container"
+          ]
+        },
+        "image": {
+          "additionalProperties": false,
+          "properties": {
+            "sha256": {
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "source": {
+              "maxLength": 240,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "source",
+            "sha256"
+          ],
+          "type": "object"
+        },
+        "inventory": {
+          "$ref": "#/$defs/inventory"
+        },
+        "release": {
+          "pattern": "^[a-z]+$",
+          "type": "string"
+        },
+        "services": {
+          "$ref": "#/$defs/inventory"
+        }
+      },
+      "required": [
+        "distro",
+        "release",
+        "architecture",
+        "image",
+        "baseline",
+        "execution",
+        "services",
+        "inventory",
+        "configuration"
+      ],
+      "type": "object"
+    },
+    "identity": {
+      "additionalProperties": false,
+      "properties": {
+        "attempt": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "commit": {
+          "pattern": "^[0-9a-f]{40}$",
+          "type": "string"
+        },
+        "completed": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "experiment": {
+          "pattern": "^guest-[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "expires": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "job": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "measurement_code": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "policy": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "repository": {
+          "const": "wed3/pqc-remediate"
+        },
+        "run": {
+          "pattern": "^[1-9][0-9]{0,19}$",
+          "type": "string"
+        },
+        "started": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "workflow": {
+          "enum": [
+            ".github/workflows/compatibility-testing.yml",
+            ".github/workflows/evidence-reproduction.yml"
+          ]
+        }
+      },
+      "required": [
+        "repository",
+        "commit",
+        "workflow",
+        "run",
+        "attempt",
+        "job",
+        "experiment",
+        "measurement_code",
+        "policy",
+        "started",
+        "completed",
+        "expires"
+      ],
+      "type": "object"
+    },
+    "kind": {
+      "const": "untrusted_observation"
+    },
+    "production_authorized": {
+      "const": false
+    },
+    "repositories": {
+      "items": {
+        "$ref": "#/$defs/object"
+      },
+      "maxItems": 16,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "reproduction_of": {
+      "anyOf": [
+        {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "schema": {
+      "const": 2
+    },
+    "states": {
+      "additionalProperties": false,
+      "properties": {
+        "A": {
+          "$ref": "#/$defs/object"
+        },
+        "B": {
+          "$ref": "#/$defs/object"
+        },
+        "C": {
+          "$ref": "#/$defs/object"
+        },
+        "D": {
+          "$ref": "#/$defs/object"
+        }
+      },
+      "required": [
+        "A",
+        "B",
+        "C",
+        "D"
+      ],
+      "type": "object"
+    },
+    "synthetic": {
+      "type": "boolean"
+    },
+    "transaction": {
+      "additionalProperties": false,
+      "properties": {
+        "actual": {
+          "$ref": "#/$defs/object"
+        },
+        "after": {
+          "$ref": "#/$defs/inventory"
+        },
+        "archives": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "index": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "package": {
+                "maxLength": 240,
+                "minLength": 1,
+                "type": "string"
+              },
+              "repository": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "sha256": {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              "size": {
+                "minimum": 1,
+                "type": "integer"
+              },
+              "version": {
+                "maxLength": 240,
+                "minLength": 1,
+                "type": "string"
+              }
+            },
+            "required": [
+              "package",
+              "version",
+              "sha256",
+              "size",
+              "index",
+              "repository"
+            ],
+            "type": "object"
+          },
+          "maxItems": 256,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "before": {
+          "$ref": "#/$defs/inventory"
+        },
+        "resolver": {
+          "$ref": "#/$defs/object"
+        },
+        "runtime": {
+          "$ref": "#/$defs/object"
+        }
+      },
+      "required": [
+        "before",
+        "after",
+        "archives",
+        "resolver",
+        "actual",
+        "runtime"
+      ],
+      "type": "object"
+    }
+  },
+  "required": [
+    "schema",
+    "kind",
+    "production_authorized",
+    "synthetic",
+    "identity",
+    "environment",
+    "transaction",
+    "states",
+    "acceptance",
+    "repositories",
+    "reproduction_of",
+    "artifacts"
+  ],
+  "title": "Untrusted evidence observation v2",
+  "type": "object"
+}

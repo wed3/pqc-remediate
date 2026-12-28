@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+* Added a strict, separate [v2 observation protocol](docs/evidence-v2.md), bounded
+  content-addressed proof reading and independent retained package-origin checks.
+  Missing guest, resolver, provenance and reproduction proof stays visible.
+  Historical v1 observations retain their existing read-only review behavior.
+
 * Added bounded offline [observation review](docs/compatibility-review.md),
   four-state reclassification, explicit provenance gaps and adversarial tests.
 * Added read-only review automation, dry-run PR previews and exact-transaction

@@ -67,7 +67,31 @@ not changing those strings or accepting new self-reported flags.
 
 ## Implementation status
 
-The initial checkpoint defines the protocol boundary before implementation.
+The protocol boundary was documented before implementation. The strict manifest,
+content-addressed reader and retained InRelease/Packages/archive verifier are
+implemented in `tools/review/v2/`. Run the data-only reviewer with:
+
+```sh
+python3 -B tools/review/review_v2.py --manifest observation.json \
+  --objects objects/ --output review-v2.json
+```
+
+Supporting files use their lowercase SHA256 as their complete filename. The
+manifest schema is `compatibility/evidence-v2.schema.json`. JSON supporting
+objects use canonical serialization. The reviewer accepts explicit `--signer`
+primary fingerprints from independent administrator review; never take these
+from an observation. Without them, signed-origin verification stays missing.
+The installed keyring path comes from repository policy, never imported data.
+Only retained clear-signed InRelease and uncompressed Packages are supported
+currently. Detached Release signatures and compressed indexes are not accepted.
+Security eligibility is recomputed using the existing conservative policy;
+unknown dependencies remain blocked. No remote retrieval occurs.
+
+The CLI emits deterministic JSON with explicit missing checks. Integrity alone
+leaves `incomplete_evidence`; expired records become `expired_evidence`. Invalid
+proof becomes `invalid_evidence`; failed current eligibility becomes
+`blocked_security_lifecycle`. Correct hashes and forged result objects cannot
+produce readiness. These are infrastructure checks, not measured acceptance.
 No v2 observation is currently production eligible. Guest acceptance, independent
 provenance, resolver replay, reproduction and promotion need separate verification
 before any readiness claim. Bookworm backports stay suspended and the policy
