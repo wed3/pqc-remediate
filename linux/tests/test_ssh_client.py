@@ -119,6 +119,12 @@ class Preference(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 ssh.deploy(p, path)
 
+    def test_output_dot_segments_cannot_reach_system_configuration(self):
+        target = self.root / '..' / '..' / 'etc' / 'ssh' / 'pqc-test-output'
+        with patch('tempfile.TemporaryDirectory', side_effect=AssertionError('forbidden write attempted')):
+            with self.assertRaisesRegex(ValueError, 'choose a separate user file'):
+                ssh.deploy(self.plan(), target)
+
     def test_existing_file_permissions(self):
         p = self.plan()
         self.out.write_text(p['content'])

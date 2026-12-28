@@ -156,8 +156,11 @@ def deploy(result, output):
     if result['state'] != 'available':
         raise ValueError('no eligible preference change')
     output = Path(output).absolute()
-    if (any(p.is_symlink() for p in (output, *output.parents))
-            or output.name == 'config' or output.suffix == '.conf'
+    if any(p.is_symlink() for p in (output, *output.parents)):
+        raise ValueError('symlink output is refused')
+    # Resolve dot segments only after refusing existing symlink components.
+    output = output.resolve(strict=False)
+    if (output.name == 'config' or output.suffix == '.conf'
             or any(str(output).startswith(p) for p in ('/etc/', '/usr/', '/var/', '/proc/', '/sys/'))):
         raise ValueError('choose a separate user file outside automatic include paths, without .conf suffix')
     parent_info = output.parent.stat()
