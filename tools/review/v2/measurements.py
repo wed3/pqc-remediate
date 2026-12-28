@@ -14,6 +14,7 @@ from observations import classify, ML, SN, CLASSICAL
 
 
 COMMANDS = {
+    'resolver': ('apt-get', '-s', '--no-install-recommends', 'install'),
     'inventory': ('dpkg-query', '-W', '-f=${Package}:${Architecture}\\t${Version}\\t${db:Status-Status}\\n'),
     'ssh_supported': ('ssh', '-Q', 'kex'),
     'ssh_effective': ('ssh', '-G'),
@@ -102,6 +103,8 @@ def tls_result(objects, key, requested=None):
             and (len(groups) != 1 or groups[0]+1 >= len(args) or args[groups[0]+1] != requested)):
         raise ValueError('TLS request binding mismatch')
     if item['exit']:
+        if requested is not None and 'SSL_CONF_cmd' in item['stderr'] and '-groups' in item['stderr']:
+            return 'unsupported_client_request'
         if requested is not None and 'alert handshake failure' in item['stderr']:
             return 'rejected'
         return 'failed'
@@ -119,27 +122,46 @@ def probe(objects, data, protocol):
     required = {'supported', 'default', 'forced'} | ({'effective'} if protocol == 'ssh' else set())
     if not isinstance(data, dict) or set(data) != required or not isinstance(data['forced'], dict):
         raise ValueError('invalid protocol measurement references')
-    supported = command(objects, data['supported'], protocol+'_supported')['stdout']
-    supported = re.split(r'[:\s]+', supported.strip())
-    if protocol == 'tls':
-        aliases = {'x25519': 'X25519', 'x448': 'X448'}
-        supported = [aliases.get(x, x) for x in supported]
-    available = sorted(set(supported))
-    known = {x.lower() for x in ML | SN | CLASSICAL}
-    if not available or any(x.lower() not in known for x in available):
-        raise ValueError('unknown or missing algorithm availability')
-    if not set(data['forced']) <= set(available):
-        raise ValueError('forced measurement outside available algorithms')
+    listing = command(objects, data['supported'], protocol+'_supported', success=False)
+    supported = re.split(r'[:\s]+', listing['stdout'].strip())
     if protocol == 'ssh':
+        if listing['exit']:
+            raise ValueError('SSH availability query failed')
+        parser = ssh_result
         effective = command(objects, data['effective'], 'ssh_effective')['stdout']
         values = re.findall(r'(?m)^kexalgorithms (\S+)$', effective)
-        if len(values) != 1 or not set(values[0].split(',')) <= set(available):
+        if len(values) != 1 or not set(values[0].split(',')) <= set(supported):
             raise ValueError('invalid effective SSH policy')
-        parser = ssh_result
     else:
         parser = tls_result
-    return dict(available=available, default=parser(objects, data['default']),
-                forced={name: parser(objects, key, name) for name, key in data['forced'].items()})
+        aliases = {'x25519': 'X25519', 'x448': 'X448'}
+        supported = [aliases.get(x, x) for x in supported]
+    default = parser(objects, data['default'])
+    forced = {name: parser(objects, key, name) for name, key in data['forced'].items()}
+    unsupported = sorted(n for n, value in forced.items() if value == 'unsupported_client_request')
+    known = {x.lower() for x in ML | SN | CLASSICAL}
+    if listing['exit']:
+        # Older OpenSSL cannot enumerate groups. Independently exercise every
+        # hybrid in this policy and retain explicit unsupported-client failures.
+        required_tls = {'X25519', 'X25519MLKEM768', 'SecP256r1MLKEM768', 'SecP384r1MLKEM1024'}
+        if not required_tls <= forced.keys():
+            raise ValueError('complete explicit TLS fallback measurement missing')
+        available = sorted(n for n, value in forced.items() if value != 'unsupported_client_request')
+    else:
+        unknown_hybrids = [n for n in supported if n.lower() not in known
+                           and ('sntrup' in n.lower() or 'mlkem' in n.lower()
+                                and ('x25519' in n.lower() or 'secp' in n.lower()))]
+        if unknown_hybrids:
+            raise ValueError('unclassified hybrid algorithm')
+        available = sorted({n for n in supported if n.lower() in known})
+        if set(available) & set(unsupported):
+            raise ValueError('availability query conflicts with explicit client request')
+    if (not available or any(x.lower() not in known for x in available)
+            or not set(forced)-set(unsupported) <= set(available)):
+        raise ValueError('unknown or missing algorithm availability')
+    return dict(available=available, default=default,
+                forced={n: value for n, value in forced.items() if n not in unsupported},
+                unsupported_client_requests=unsupported)
 
 
 def four_states(objects):
@@ -161,10 +183,14 @@ def four_states(objects):
         configurations[phase] = item['configuration']
         runtimes[phase] = runtime(objects, item['runtime'], expected)
         states[phase] = {p: probe(objects, item[p], p) for p in ('ssh', 'tls')}
+    if configurations['A'] != record['environment']['configuration']:
+        raise ValueError('baseline configuration identity differs from measured state')
     if configurations['A'] != configurations['B'] or configurations['C'] != configurations['D']:
         raise ValueError('four-state configurations are not equivalent')
-    return dict(states=states, outcomes={p: classify(*(states[s][p] for s in 'ABCD'))
-                                        for p in ('ssh', 'tls')}, runtimes=runtimes, runtime_verified=True)
+    results = {p: classify(*(states[s][p] for s in 'ABCD')) for p in ('ssh', 'tls')}
+    results = {p: 'first_hybrid_capability' if value == 'new_pqc_capability' else value
+               for p, value in results.items()}
+    return dict(states=states, outcomes=results, runtimes=runtimes, runtime_verified=True)
 
 
 def runtime(objects, key, packages):

@@ -52,6 +52,7 @@ def fixture(directory):
                                    execution='kvm', services=inventory, inventory=inventory,
                                    configuration=state),
                   transaction=dict(before=inventory, after=dict(inventory, **{'openssh-client:amd64': '2'}),
+                                   requested=['openssh-client:amd64'],
                                    archives=[dict(package='openssh-client:amd64', version='2', sha256=deb,
                                                   size=artifacts[deb]['size'], index=index, repository=repo)],
                                    baseline_archives=[dict(package='openssh-client:amd64', version='1',
@@ -80,6 +81,10 @@ class Protocol(unittest.TestCase):
         chain['archives'][0].update(current_metadata=True, lifecycle_eligible=False)
         with patch('review_v2.origin.verify', return_value=chain):
             self.assertEqual(review(self.record, self.root, NOW, ['A'*40])['state'], 'blocked_security_lifecycle')
+
+    def test_policy_hash_change_blocks_without_signers(self):
+        self.record['identity']['policy'] = 'f'*64
+        self.assertEqual(review(self.record, self.root, NOW)['state'], 'blocked_security_lifecycle')
 
     def test_review_remains_incomplete(self):
         report = review(self.record, self.root, NOW)
@@ -173,6 +178,11 @@ class Protocol(unittest.TestCase):
 
     def test_undeclared_reference(self):
         self.record['acceptance']['recovery'] = 'f'*64
+        with self.assertRaises(ValueError):
+            validate(self.record)
+
+    def test_missing_primary_request(self):
+        self.record['transaction']['requested'] = []
         with self.assertRaises(ValueError):
             validate(self.record)
 

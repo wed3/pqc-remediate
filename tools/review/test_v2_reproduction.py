@@ -26,6 +26,7 @@ class Reproduction(unittest.TestCase):
         self.source_root, self.peer_root = self.root/'source', self.root/'peer'
         self.source_root.mkdir()
         self.peer_root.mkdir()
+        self.enterContext(patch('v2.transaction.newer', return_value=True))
         self.a, _, _ = measurements(self.source_root)
         self.b, self.put, _ = measurements(self.peer_root, epoch=NOW+120, run='2', experiment='guest-'+'2'*32)
         self.b['reproduction_of'] = digest(self.a)

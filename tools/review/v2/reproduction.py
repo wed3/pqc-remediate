@@ -2,13 +2,14 @@
 
 from .protocol import digest
 from .measurements import four_states
+from .transaction import verify as verify_transaction
 
 
 def binding(record):
     tx = record['transaction']
     return dict(commit=record['identity']['commit'], code=record['identity']['measurement_code'],
                 policy=record['identity']['policy'], environment=record['environment'],
-                before=tx['before'], after=tx['after'],
+                before=tx['before'], after=tx['after'], requested=sorted(tx.get('requested', [])),
                 archives=sorted(tx['archives'], key=lambda a: a['package']),
                 baseline_archives=sorted(tx['baseline_archives'], key=lambda a: a['package']),
                 repositories=sorted(record['repositories']))
@@ -39,6 +40,9 @@ def compare(source, reproduction):
             raise ValueError('fresh linked execution not established')
         if binding(a) != binding(b):
             raise ValueError('reproduction environment, source, dependency or repository binding differs')
+        if a['transaction']['archives']:
+            verify_transaction(source)
+            verify_transaction(reproduction)
         measured, repeated = four_states(source), four_states(reproduction)
         if measured != repeated:
             result['state'] = 'conflicting_evidence'

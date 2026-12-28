@@ -61,7 +61,8 @@ class Recorder:
         return key, packages
 
     def configuration(self):
-        paths = [Path('/etc/ssh/ssh_config'), Path('/etc/ssh/sshd_config')]
+        paths = [Path('/etc/ssh/ssh_config'), Path('/etc/ssh/sshd_config'),
+                 Path('/root/.ssh/config'), Path('/etc/nginx/nginx.conf')]
         for directory in ('/etc/ssh/ssh_config.d', '/etc/ssh/sshd_config.d',
                           '/etc/nginx/conf.d', '/etc/nginx/sites-enabled'):
             paths.extend(Path(directory).glob('*.conf' if 'sites-enabled' not in directory else '*'))
@@ -115,7 +116,7 @@ class Recorder:
                      forced={a: ssh(a) for a in algorithms if a.startswith(('sntrup', 'mlkem'))
                              or a == 'curve25519-sha256'}),
             tls=dict(supported=self.run('tls_supported'), default=tls(),
-                     forced={a: tls(a) for a in ('X25519', 'X25519MLKEM768')})))
+                     forced={a: tls(a) for a in ('X25519', 'X25519MLKEM768', 'SecP256r1MLKEM768', 'SecP384r1MLKEM1024')})))
 
 
 def distribution_identity():
@@ -151,7 +152,7 @@ def collect(args):
                          execution=args.execution, inventory=before,
                          services={n: v for n, v in before.items() if n.split(':')[0] in ('openssh-client', 'openssh-server', 'openssl', 'nginx')},
                          configuration=config),
-        transaction=dict(before=before, after=after, archives=[], baseline_archives=[],
+        transaction=dict(before=before, after=after, requested=[], archives=[], baseline_archives=[],
                          resolver=missing('control has no package transaction'),
                          actual=missing('control has no package transaction'), runtime=missing('per-state runtime records only')),
         states=states, acceptance={n: missing(n) for n in ('pre_health','post_health','continuity',

@@ -2,6 +2,7 @@
 """Data-only v2 review. No writer, approval or production authorization interface."""
 
 import argparse
+import datetime as dt
 import json
 from pathlib import Path
 import subprocess
@@ -15,6 +16,7 @@ from v2.protocol import Objects, ROOT, canonical, digest
 from v2 import origin
 from v2.bundle import Bundle
 from v2.measurements import four_states
+from v2.transaction import verify as verify_transaction
 
 GAPS = (
     'independent GitHub artifact, workflow, attempt and job provenance',
@@ -54,16 +56,35 @@ def review(record, objects, now, signers=()):
         except (ValueError, KeyError, TypeError, OSError, UnicodeError):
             result['checks']['measurements'] = 'missing_or_invalid_raw_records'
             result['gaps'].append('raw command/state/runtime proof did not validate')
+        if record['transaction']['archives']:
+            try:
+                result['checks']['resolver_and_actual_transaction'] = verify_transaction(store)
+            except (ValueError, KeyError, TypeError, OSError):
+                result['checks']['resolver_and_actual_transaction'] = 'missing_or_invalid_raw_records'
+        else:
+            result['checks']['resolver_and_actual_transaction'] = 'no_package_transaction'
         if record['synthetic']:
             result['gaps'].insert(0, 'synthetic evidence is test-only and cannot be promoted')
         if identity['expires'] <= now:
             result['state'] = 'expired_evidence'
             return result
         result['state'] = 'incomplete_evidence'
+        policy = json.loads((ROOT / 'compatibility/distributions.json').read_text())
+        env = record['environment']
+        release = policy['vendors'].get(env['distro'], {}).get('releases', {}).get(env['release'], {})
+        day = dt.datetime.fromtimestamp(now, dt.timezone.utc).date().isoformat()
+        current_policy = (identity['policy'] == digest(policy)
+                          and policy['reviewed'] <= day <= policy['review_until']
+                          and day <= release.get('standard_end', '')
+                          and env['architecture'] in policy['architectures'])
+        result['checks']['current_distribution_policy'] = 'eligible' if current_policy else 'blocked'
+        if not current_policy:
+            result['state'] = 'blocked_security_lifecycle'
+            result['gaps'].append('current distribution, architecture or policy review is not eligible')
+            return result
         if not signers:
             result['gaps'].insert(0, 'independently reviewed distribution signing fingerprints missing')
             return result
-        policy = json.loads((ROOT / 'compatibility/distributions.json').read_text())
         chain = origin.verify(store, policy, signers, now)
         result['checks']['package_origin'] = chain
         if any(not a['current_metadata'] for a in chain['archives']):
@@ -121,7 +142,12 @@ def main():
             from v2.reproduction import compare
             peer = Bundle(args.reproduction_bundle)
             try:
+                peer_review = review(peer.manifest, peer, int(time.time()) if args.now is None else args.now, args.signer)
                 compared = compare(bundle, peer)
+                if peer_review['state'] in ('invalid_evidence', 'expired_evidence', 'blocked_security_lifecycle'):
+                    compared['matches'] = False
+                    compared['state'] = peer_review['state']
+                    compared['findings'].append('reproduction failed current clock, policy or proof review')
                 if args.verify_github:
                     from v2.provenance import check
                     peer_missing = check(peer.manifest, peer.archive)

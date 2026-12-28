@@ -171,7 +171,7 @@ Synthetic fixtures never authorize production preparation.
 
 ## Remaining implementation limits
 
-There is no automatic approval or evidence writer. Complete resolver replay,
+There is no automatic approval or evidence writer. Privileged independent resolver execution and collection for candidate transactions,
 production CLI package acceptance and recovery receipts, independent endpoint
 qualification, targeted v2 reproduction execution and a fully verified proposed
 production record are still missing. Readiness remains blocked by those specific
@@ -186,3 +186,25 @@ suite. It does not yet support expired baseline metadata with a separately bound
 historical provisioning time. Expired metadata cannot authorize new installations.
 The signing test generates an ephemeral synthetic key in CI; it is skipped only
 when the local sandbox cannot start gpg-agent and is mandatory in CI.
+
+
+## Independent transaction records
+
+Package observations must name explicit `transaction.requested` primary targets
+separately from the complete archive/dependency closure. A separate `apt-get -s`
+record requests only those primary targets at exact versions. The verifier
+reconstructs every resolver change, architecture and starting version and compares
+the complete closure with the signed archive identities. It rejects removals,
+additional dependencies, duplicates, wrong inventories and non-upgrades. Actual
+before/after inventory command records independently bind the installed delta.
+Distribution version ordering uses `dpkg --compare-versions`; this step must run
+in a disposable Debian/Ubuntu review environment when developing on CachyOS.
+No package manager is installed on the development host.
+
+Synthetic tests exercise that parser and reproduction matching. Candidate guest
+execution and collection of these resolver records are still outstanding; supplied
+raw transcripts remain untrusted until their provenance is verified. Controls
+with no transaction have no primary requests and cannot propose a package upgrade.
+V2 labels first demonstrated hybrid capability as `first_hybrid_capability`;
+v1 labels and records remain unchanged. This does not claim post-quantum
+signatures or first availability of every possible post-quantum algorithm.

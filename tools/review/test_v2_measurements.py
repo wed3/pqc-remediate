@@ -45,12 +45,16 @@ def measurements(directory, epoch=NOW, run="1", experiment="guest-"+"1"*32):
                        services={s: dict(maps=command('process_maps', '\n'.join(library_paths),
                                                       extra=['/proc/123/maps']), owners=owner_refs)
                                  for s in ('ssh', 'nginx')}))
+    inventories = {}
     for phase in 'ABCD':
         algorithms = [C] if phase in 'AD' else [C, M]
         default = algorithms[-1]
         packages = record['transaction']['before' if phase in 'AD' else 'after']
         inventory = command('inventory', ''.join(f'{n}\t{v}\tinstalled\n' for n, v in packages.items()))
+        inventories[phase] = inventory
         config = put({'ssh': 'original' if phase in 'AB' else 'remediated', 'synthetic': True})
+        if phase == 'A':
+            record['environment']['configuration'] = config
         state = dict(schema=2, kind='state', phase=phase, configuration=config, inventory=inventory,
                      ssh=dict(supported=command('ssh_supported', '\n'.join(algorithms)),
                               effective=command('ssh_effective', 'kexalgorithms '+','.join(algorithms)),
@@ -60,6 +64,11 @@ def measurements(directory, epoch=NOW, run="1", experiment="guest-"+"1"*32):
                               forced={X: connection('tls', X, True)}),
                      runtime=runtime)
         record['states'][phase] = put(state)
+    record['transaction']['resolver'] = command('resolver',
+        'Inst openssh-client [1] (2 Synthetic:noble-updates [amd64])\n',
+        extra=['openssh-client:amd64=2'])
+    record['transaction']['actual'] = put(dict(schema=2, kind='installed_transaction',
+                                              before=inventories['A'], after=inventories['C']))
     return record, put, command
 
 
@@ -98,7 +107,7 @@ class Measurements(unittest.TestCase):
 
     def test_causal_package_improvement(self):
         result = four_states(self.store())
-        self.assertEqual(result['outcomes'], dict(ssh='new_pqc_capability', tls='ordinary_maintenance'))
+        self.assertEqual(result['outcomes'], dict(ssh='first_hybrid_capability', tls='ordinary_maintenance'))
         self.assertTrue(result['runtime_verified'])
         self.assertTrue(self.record['synthetic'])
 
@@ -119,6 +128,20 @@ class Measurements(unittest.TestCase):
         with self.assertRaises(ValueError):
             four_states(self.store())
 
+    def test_older_tls_explicit_availability_fallback(self):
+        for phase in 'ABCD':
+            def fallback(d):
+                d['tls']['supported'] = self.command('tls_supported', stderr='Unknown option: -tls-groups', status=1)
+                for group in ('X25519MLKEM768', 'SecP256r1MLKEM768', 'SecP384r1MLKEM1024'):
+                    d['tls']['forced'][group] = self.command('tls_connection',
+                        stderr=f'Call to SSL_CONF_cmd(-groups, {group}) failed', status=1,
+                        extra=['-verify_return_error', '-CAfile', '/lab/v2/server.pem',
+                               '-verify_hostname', 'lab.test', '-groups', group])
+            self.alter(phase, fallback)
+        result = four_states(self.store())
+        self.assertEqual(result['outcomes']['tls'], 'ordinary_maintenance')
+        self.assertEqual(len(result['states']['A']['tls']['unsupported_client_requests']), 3)
+
     def test_missing_tls_verification(self):
         self.alter('C', lambda d: d['tls'].update(default=self.command('tls_connection',
                    'HTTP/1.0 200 OK\n\nready\n', f'TLSv1.3\nPeer Temp Key: {X}\n')))
@@ -128,6 +151,11 @@ class Measurements(unittest.TestCase):
     def test_wrong_inventory(self):
         self.alter('C', lambda d: d.update(inventory=self.command('inventory',
                    'openssh-client:amd64\t0\tinstalled\n')))
+        with self.assertRaises(ValueError):
+            four_states(self.store())
+
+    def test_environment_configuration_binding(self):
+        self.record['environment']['configuration'] = self.put({'unrelated': True})
         with self.assertRaises(ValueError):
             four_states(self.store())
 

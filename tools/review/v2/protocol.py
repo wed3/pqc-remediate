@@ -57,6 +57,9 @@ def validate(record):
     names = [a['package'] for a in archives]
     changed = {n for n in tx['before'].keys() | tx['after'].keys()
                if tx['before'].get(n) != tx['after'].get(n)}
+    requested = tx.get('requested', [])
+    if bool(changed) != bool(requested) or not set(requested) <= changed:
+        raise ValueError('explicit primary package requests missing or inconsistent')
     if len(names) != len(set(names)) or set(names) != changed:
         raise ValueError('archive list does not match complete declared transaction')
     # Removal and installation of previously absent packages need separate policy.

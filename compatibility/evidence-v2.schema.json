@@ -411,6 +411,15 @@
         "before": {
           "$ref": "#/$defs/inventory"
         },
+        "requested": {
+          "items": {
+            "pattern": "^(openssh-client|openssh-server|openssl|libssl3|libssl3t64):(amd64|arm64)$",
+            "type": "string"
+          },
+          "maxItems": 8,
+          "type": "array",
+          "uniqueItems": true
+        },
         "resolver": {
           "$ref": "#/$defs/object"
         },
