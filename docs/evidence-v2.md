@@ -233,6 +233,11 @@ python3 -B tools/review/review_v2_set.py --bundle FIRST_ID.zip \
   --bundle SECOND_ID.zip --output review-set.json --verify-github
 ```
 
+Conflicts remain visible across measurement source revisions when the bound
+environment, inventory, transaction and repository bytes agree. Different source
+code cannot qualify as exact independent reproduction, and does not silently
+erase an earlier contradiction.
+
 Optional `--restrictions FILE` accepts a separate local reviewer decision file.
 It is never loaded from an observation or acquired artifact. The file contains
 `schema: 2`, `kind: "local_review_restrictions"`, the current `policy` digest,

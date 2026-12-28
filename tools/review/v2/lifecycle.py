@@ -75,7 +75,12 @@ def consolidate(entries, now, policy, restrictions=None):
                          historical_state=report['state'], state=report['state'])
         stores[key] = objects
         if report['state'] != 'invalid_evidence':
-            groups[digest(binding(record, objects))].append(key)
+            comparable = binding(record, objects)
+            # Reproduction requires identical source code. Conflict reporting
+            # must also retain contradictions observed across code revisions.
+            comparable.pop('commit')
+            comparable.pop('code')
+            groups[digest(comparable)].append(key)
     for group in groups.values():
         outcomes = {digest(rows[k]['review'].get('outcomes')) for k in group
                     if rows[k]['review'].get('outcomes') is not None}

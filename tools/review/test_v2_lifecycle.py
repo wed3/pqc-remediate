@@ -85,10 +85,11 @@ class Lifecycle(unittest.TestCase):
     def test_duplicate_artifacts_do_not_count_as_reproductions(self):
         self.assertEqual(len(self.consolidate([(self.objects,self.report)]*2)['observations']), 1)
 
-    def test_conflicting_measurements_survive_administrative_retirement(self):
+    def test_conflicts_across_source_revisions_survive_administrative_retirement(self):
         other = self.root/'other'
         other.mkdir()
         record, put, _ = measurements(other, epoch=NOW+120, run='2', experiment='guest-'+'2'*32)
+        record['identity'].update(commit='b'*40, measurement_code='c'*64)
         c = Objects(other, record).json(record['states']['C'])
         d = Objects(other, record).json(record['states']['D'])
         d['ssh'] = c['ssh']
