@@ -113,15 +113,18 @@ def execute(recorder, request, signers):
         if after != plan['after'] or applied.get('package_status') != 'installed':
             raise ValueError('production CLI did not install exact candidate closure')
         config = recorder.configuration()
+        repeat_before=recorder.file_identity()
         cases['repeat'], repeated = invoke(recorder,'repeat',True,'UPGRADE')
         if recorder.inventory()[1] != after or recorder.configuration() != config:
             raise ValueError('production CLI repeat was not stable')
+        repeat_proof=recorder.put(dict(schema=2,kind='repeat',before=repeat_before,
+                                      after=recorder.file_identity(),inventory=recorder.inventory()[0]))
         return dict(schema=2,kind='production_cli_execution',experiment=recorder.experiment,
             plan=plan,cases=cases,before=before_key,after=after_key,
             installed_transaction=recorder.put(dict(schema=2,kind='installed_transaction',before=before_key,after=after_key)),
             scope=approved['plan']['scope'],apply_exit=applied['exit_code'],repeat_exit=repeated['exit_code'],
             pre_health=pre_health,post_health=health(recorder),package_fault=package_fault,hook_removed=hook_removed,
-            recovery=service_recovery(recorder))
+            recovery=service_recovery(recorder),repeat=repeat_proof)
     finally:
         # Remove only the exclusive file this execution created in its own guest.
         ADMIN.unlink()

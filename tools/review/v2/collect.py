@@ -83,6 +83,10 @@ class Recorder:
                 result[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
         return self.put(result)
 
+    def file_identity(self):
+        configuration=json.loads(self.objects[self.configuration()])
+        return self.run('operational',['stat','-c','%n:%i:%y:%s',*sorted(configuration)])
+
     def runtime(self):
         def owner(path):
             realpath = self.run('library_realpath', [path])

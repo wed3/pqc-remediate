@@ -14,6 +14,14 @@ on:
         description: Collect fresh raw v2 controls (no transaction or promotion)
         type: boolean
         default: false
+      candidate_request:
+        description: Operator JSON request for exact nonsynthetic candidate CLI execution in one selected disposable guest
+        type: string
+        default: ''
+      candidate_signers:
+        description: Independently reviewed distribution fingerprints for this guest test only
+        type: string
+        default: ''
   push:
     branches: [feature/compatibility-discovery, feature/compatibility-testing, feature/evidence-review, feature/evidence-v2]
     paths:
@@ -43,6 +51,15 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Check candidate mode selection
+        env:
+          CANDIDATE_REQUEST: ${{ inputs.candidate_request }}
+          SELECTED_DISTRO: ${{ inputs.distro }}
+        run: |
+          if [[ -n $CANDIDATE_REQUEST && $SELECTED_DISTRO == all ]]; then
+            echo '::error::Candidate execution requires one explicit distribution.'
+            exit 2
+          fi
       - name: Prepare ephemeral runner
         run: |
           sudo apt-get update -qq
@@ -66,10 +83,36 @@ jobs:
           SCENARIO: ${{ inputs.scenario || 'full' }}
           COLLECT_V2: ${{ inputs.collect_v2 || (github.event_name == 'push' && github.ref_name == 'feature/evidence-v2') }}
           PQC_JOB_ID: ${{ steps.identity.outputs.job }}
+          CANDIDATE_REQUEST: ${{ inputs.candidate_request }}
+          REVIEW_SIGNERS: ${{ inputs.candidate_signers || vars.PQC_REVIEW_SIGNERS }}
         run: |
           export PATH="/usr/bin:$PATH"
           args=(--distro "$DISTRO" --scenario "$SCENARIO")
-          if [[ $COLLECT_V2 == true ]]; then args+=(--collect-v2); fi
+          if [[ -n $CANDIDATE_REQUEST ]]; then
+            python3 -B - <<'PYREQUEST'
+          import os, sys
+          from pathlib import Path
+          sys.path.insert(0, 'tools/review')
+          from inputs import decode
+          from v2.execute import validate_request
+          from v2.protocol import canonical
+          raw = os.environ['CANDIDATE_REQUEST'].encode()
+          if len(raw) > 2*1024**2:
+              raise SystemExit('Candidate request exceeds limit')
+          request = decode(raw)
+          validate_request(request)
+          target = Path(os.environ['RUNNER_TEMP'])/'pqc-candidate-request.json'
+          with target.open('xb') as stream:
+              stream.write(canonical(request))
+          PYREQUEST
+            args+=(--candidate-request "$RUNNER_TEMP/pqc-candidate-request.json")
+            for signer in $REVIEW_SIGNERS; do
+              [[ $signer =~ ^([A-F0-9]{40}|[A-F0-9]{64})$ ]] || exit 2
+              args+=(--signer "$signer")
+            done
+          elif [[ $COLLECT_V2 == true ]]; then
+            args+=(--collect-v2)
+          fi
           linux/tests/vm/run.sh "${args[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && steps.vm.outputs.reports
@@ -78,7 +121,7 @@ jobs:
           path: ${{ steps.vm.outputs.reports }}
           retention-days: 10
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: success() && steps.identity.outputs.job
+        if: success() && steps.identity.outputs.job && !inputs.candidate_request
         with:
           name: evidence-v2-${{ matrix.distro }}
           path: ${{ steps.vm.outputs.reports }}/v2/

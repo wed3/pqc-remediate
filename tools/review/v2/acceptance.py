@@ -9,10 +9,12 @@ def cli(objects):
     tx = record['transaction']
     item = objects.json(record['acceptance']['cli'])
     if (set(item) != {'schema','kind','experiment','plan','cases','before','after','installed_transaction',
-                      'scope','apply_exit','repeat_exit','pre_health','post_health','package_fault','hook_removed','recovery'} or item['schema'] != 2
+                      'scope','apply_exit','repeat_exit','pre_health','post_health','package_fault','hook_removed','recovery','repeat'} or item['schema'] != 2
             or item['kind'] != 'production_cli_execution' or item['experiment'] != record['identity']['experiment']
             or set(item['cases']) != {'initial_refusal','plan','decline','package_failure','apply','repeat'}):
         raise ValueError('incomplete production CLI execution receipts')
+    if any(item[key] != record['acceptance'][key] for key in ('repeat','recovery')):
+        raise ValueError('CLI execution recovery/repeat receipts differ from observation')
     if (inventory(objects,item['before']) != tx['before'] or inventory(objects,item['after']) != tx['after']
             or item['installed_transaction'] != tx['actual']):
         raise ValueError('production CLI actual installed transaction mismatch')

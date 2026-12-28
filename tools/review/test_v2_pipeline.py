@@ -84,6 +84,17 @@ def complete(directory,epoch,run,experiment,policy=POLICY,signer=None,snapshot_e
     record['environment']['image'].update(source=base+name,sha256=image_hash)
     provision['image'] = record['environment']['image']
     record['environment']['provisioning'] = put(provision)
+    original_config=put({'/etc/ssh/ssh_config':hashlib.sha256(b'Host *\n').hexdigest(),
+        '/etc/ssh/sshd_config':hashlib.sha256(b'LogLevel INFO\n').hexdigest(),
+        '/etc/nginx/nginx.conf':hashlib.sha256(b'events {}\n').hexdigest()})
+    candidate_config=put({'/etc/ssh/ssh_config':hashlib.sha256(b'Host *\n').hexdigest(),
+        '/etc/ssh/sshd_config':hashlib.sha256(b'LogLevel VERBOSE\n').hexdigest(),
+        '/etc/nginx/nginx.conf':hashlib.sha256(b'events {}\n').hexdigest()})
+    record['environment']['configuration']=original_config
+    for phase in 'ABCD':
+        state=json.loads((root/record['states'][phase]).read_bytes())
+        state['configuration']=original_config if phase in 'AB' else candidate_config
+        record['states'][phase]=put(state)
     execution = cli_receipts(record,put,epoch)
     state_c = json.loads((Path(directory)/record['states']['C']).read_bytes())
     before = record['environment']['configuration']
@@ -112,8 +123,9 @@ def complete(directory,epoch,run,experiment,policy=POLICY,signer=None,snapshot_e
         before=cmd('operational',['cat','/proc/sys/kernel/random/boot_id'],'11111111-1111-1111-1111-111111111111\n',when=epoch-20),
         after=cmd('operational',['cat','/proc/sys/kernel/random/boot_id'],'22222222-2222-2222-2222-222222222222\n',when=epoch-12),
         inventory=installed,configuration=after,health=health(),**fresh()))
-    stats = cmd('operational',['stat','-c','%n:%i:%Y:%s',*sorted(json.loads((Path(directory)/after).read_bytes()))],
-                'SYNTHETIC SAME INODE MTIME SIZE\n',when=epoch-15)
+    names=sorted(json.loads((Path(directory)/after).read_bytes()))
+    stats = cmd('operational',['stat','-c','%n:%i:%y:%s',*names],
+                ''.join(f'{name}:{index+1}:2026-12-28 00:00:00.000000001 +0000:10\n' for index,name in enumerate(names)),when=epoch-15)
     record['acceptance']['repeat'] = put(dict(schema=2,kind='repeat',before=stats,after=stats,inventory=installed))
     record['acceptance']['rollback'] = put(dict(schema=2,kind='rollback',
         command=cmd('production_cli',['./linux/pqc-check.sh','--rollback','--json','/opt/pqc/candidate-run/rollback.json'],when=epoch-10),
@@ -145,6 +157,7 @@ def complete(directory,epoch,run,experiment,policy=POLICY,signer=None,snapshot_e
         health=health(),inventory=installed,state=put(recovered)))
     record['acceptance']['recovery'] = recovery
     execution['recovery'] = recovery
+    execution['repeat'] = record['acceptance']['repeat']
     record['acceptance']['cli'] = put(execution)
     endpoint_receipts(record,put,directory,epoch)
     commit = subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()

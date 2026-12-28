@@ -117,12 +117,24 @@ def verify_lifecycle(objects):
     repeat = proof('repeat',{'before','after','inventory'})
     stats = [command(objects,repeat[key],'operational') for key in ('before','after')]
     config = objects.json(objects.json(record['states']['C'])['configuration'])
-    args = ['stat','-c','%n:%i:%Y:%s',*sorted(config)]
+    args = ['stat','-c','%n:%i:%y:%s',*sorted(config)]
     if (any(s['argv'] != args for s in stats) or not stats[0]['stdout']
             or stats[0]['stdout'] != stats[1]['stdout'] or inventory(objects,repeat['inventory']) != tx['after']
             or stats[0]['started'] < applied['completed']
             or stats[1]['started'] < command(objects,execution['cases']['repeat']['command'],'production_cli',success=False)['completed']):
         raise ValueError('repeat rewrote files or changed installed packages')
+    rows=stats[0]['stdout'].splitlines()
+    if len(rows) != len(config):
+        raise ValueError('complete file identity/mtime receipts required')
+    paths=[]
+    for row in rows:
+        fields=row.split(':',2)
+        if (len(fields) != 3 or fields[0] not in config or not fields[1].isdecimal() or int(fields[1]) <= 0
+                or not re.fullmatch(r'\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{9} [+-]\d{4}:\d+',fields[2])):
+            raise ValueError('file inode/nanosecond mtime/size output malformed')
+        paths.append(fields[0])
+    if set(paths) != set(config):
+        raise ValueError('duplicated or missing repeat file identity')
     rollback = proof('rollback',{'command','report','configuration','inventory','health','ssh','tls'})
     raw = command(objects,rollback['command'],'production_cli')
     report = objects.json(rollback['report'])

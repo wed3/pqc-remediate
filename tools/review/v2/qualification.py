@@ -75,6 +75,14 @@ def measurement_requirements(objects,now,signers,policy):
             or env['architecture'] not in policy['architectures']):
         raise ValueError('expired, future or lifecycle-blocked evidence')
     measured = four_states(objects)
+    for phase in 'ABCD':
+        configuration=objects.json(objects.json(record['states'][phase])['configuration'])
+        if (not isinstance(configuration,dict) or not 1 <= len(configuration) <= 256
+                or not {'/etc/ssh/ssh_config','/etc/ssh/sshd_config','/etc/nginx/nginx.conf'} <= configuration.keys()
+                or any(not re.fullmatch(r'/(?:etc/(?:ssh|nginx)/[a-zA-Z0-9_./-]+|root/\.ssh/config)',name)
+                       or '..' in name.split('/') or not isinstance(value,str) or not re.fullmatch('[0-9a-f]{64}',value)
+                       for name,value in configuration.items())):
+            raise ValueError('complete bounded measured configuration identities required')
     if not set(measured['outcomes'].values()) <= {'first_hybrid_capability','hybrid_algorithm_transition',
             'preference_improvement','ordinary_maintenance','already_capable','configuration_only'}:
         raise ValueError('capability or service regression')

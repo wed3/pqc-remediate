@@ -56,7 +56,8 @@ class GuestExecution(unittest.TestCase):
              patch.object(self.recorder,'run',return_value='e'*64), \
              patch('v2.execute.invoke',side_effect=self.invoke), \
              patch.object(self.recorder,'inventory',side_effect=lambda:('c'*64,self.current.copy())), \
-             patch.object(self.recorder,'configuration',return_value='d'*64):
+             patch.object(self.recorder,'configuration',return_value='d'*64), \
+             patch.object(self.recorder,'file_identity',return_value='d'*64):
             return execute(self.recorder,self.request,['A'*40])
 
     def test_actual_orchestration_order_and_exclusive_lab_evidence_cleanup(self):
