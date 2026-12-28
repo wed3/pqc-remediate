@@ -223,6 +223,38 @@ Distribution version ordering uses `dpkg --compare-versions`; this step must run
 in a disposable Debian/Ubuntu review environment when developing on CachyOS.
 No package manager is installed on the development host.
 
+## Consolidated lifecycle review
+
+The separate read-only set reviewer recomputes each bundle review before grouping
+equivalent experiments and reporting contradictory outcomes:
+
+```sh
+python3 -B tools/review/review_v2_set.py --bundle FIRST_ID.zip \
+  --bundle SECOND_ID.zip --output review-set.json --verify-github
+```
+
+Optional `--restrictions FILE` accepts a separate local reviewer decision file.
+It is never loaded from an observation or acquired artifact. The file contains
+`schema: 2`, `kind: "local_review_restrictions"`, the current `policy` digest,
+integer `reviewed` and `review_until` times, and a `decisions` array. Review must
+be current and at most 90 days long. Decisions name exact observation digests
+with `action: "suspend"` or `"withdraw"`; `"revoke_source"` instead names an
+exact source `commit`. They restrict reports without changing historical
+measurements, expiry, distribution policy or production evidence.
+
+`"supersede"` additionally names a supplied nonblocked `replacement` observation
+digest. It records an explicit retirement, without claiming the replacement is
+equivalent or safer. `"supersede_version"` also requires independently verified
+current replacement origins, the same distribution/architecture/baseline/primary
+requests/changed closure and strictly advancing versions without downgrades,
+using distribution version ordering. Self references and cycles are rejected.
+Missing replacement evidence cannot silently retire a report.
+
+Conflicts, invalidity, expiry and security lifecycle blocks remain visible even
+under administrative retirement. Every restriction is retained separately from
+the historical review state. These files contain no approval action. No set
+review can extend evidence expiry or emit production authorization or proposals.
+
 Synthetic tests exercise that parser and reproduction matching. Candidate guest
 execution and collection of these resolver records are still outstanding; supplied
 raw transcripts remain untrusted until their provenance is verified. Controls
