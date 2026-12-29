@@ -817,7 +817,8 @@ TLS = "SecP384r1MLKEM1024" if policy == "cnsa" else "X25519MLKEM768"
 BASE = ("openssh-client", "openssh-server", "openssl")
 LIB = re.compile(r"libssl[0-9][0-9.]*([a-z]+[0-9]*)?")
 SERVICES = {"sshd", "nginx", "apache2", "haproxy", "dovecot", "postgres",
-            "exim4", "master", "openvpn", "charon", "mysqld", "mariadbd"}
+            "exim4", "master", "openvpn", "charon", "mysqld", "mariadbd",
+            "httpd", "caddy", "sshd-session", "sshd-auth"}
 
 
 def log(status, message):
@@ -1450,8 +1451,8 @@ def detect_backend():
     import shutil
     fields = dict(line.split("=", 1) for line in Path("/etc/os-release").read_text().splitlines()
                   if "=" in line and not line.startswith("#"))
-    distro = fields.get("ID", "").strip('"')
-    report["distribution"] = dict(id=distro, version_id=fields.get("VERSION_ID", "").strip('"'))
+    distro = fields.get("ID", "").strip('"').strip("'")
+    report["distribution"] = dict(id=distro, version_id=fields.get("VERSION_ID", "").strip('"').strip("'"))
     if distro in ("debian", "ubuntu"):
         return "apt", None
     ancestry = fields.get("ID_LIKE", "").strip('"').strip("'").split()

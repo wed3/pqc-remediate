@@ -34,6 +34,7 @@ class Pacman(unittest.TestCase):
 
     def test_arch_and_derivative_detection(self):
         self.assertEqual(self.detect('ID=arch'), 'pacman')
+        self.assertEqual(self.detect("ID='arch'"), 'pacman')
         self.assertEqual(self.detect('ID=derivative\nID_LIKE="other arch"'), 'pacman')
         self.assertEqual(self.g['report']['distribution']['id'], 'derivative')
 
@@ -147,6 +148,16 @@ class Pacman(unittest.TestCase):
         row = g['report']['plan']['packages']['openssh']
         self.assertEqual(row['measured_capabilities'], {'client': True, 'server': None})
         self.assertIsNone(row['capability'])
+
+    def test_arch_runtime_service_names(self):
+        with tempfile.TemporaryDirectory() as temp:
+            proc = Path(temp)
+            (proc / 'comm').write_text('httpd\n')
+            (proc / 'maps').write_text('7f-8f r-xp 00000000 00:00 42 /usr/lib/libssl.so.3\n')
+            with patch.object(Path, 'glob', return_value=[proc]):
+                observed = self.g['runtime']()
+        self.assertIn(('httpd', '/usr/lib/libssl.so.3'), observed)
+        self.assertIn(('httpd', 'running'), observed)
 
     def test_native_vercmp_interface(self):
         native = self.g['pacman_compare']

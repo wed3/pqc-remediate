@@ -35,7 +35,13 @@ assert p['exit_code'] == 3 and p['package_status'] == 'not_attempted'
 assert p['read_only']
 PY
 python /tmp/pacman-state.py >/tmp/pacman-after
-cmp /tmp/pacman-before /tmp/pacman-after
+python - <<'PYSTATECHECK'
+import json
+before = json.load(open('/tmp/pacman-before'))
+after = json.load(open('/tmp/pacman-after'))
+changed = [p for p in before.keys() | after.keys() if before.get(p) != after.get(p)]
+assert not changed, changed
+PYSTATECHECK
 # Remove metadata only in this disposable fixture, after the state comparison.
 rm -f /var/lib/pacman/sync/*.db
 rc=0
