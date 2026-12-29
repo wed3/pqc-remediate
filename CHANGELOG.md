@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Experimental v0.4.0
+
+* Added standalone, passive application inventory for OpenSSH client/server,
+  nginx, Apache, HAProxy, Caddy and curl, with conservative mail/database coverage.
+* Separated installation, process instances, package ownership, build/runtime TLS
+  observations, configuration restrictions, SSH algorithms and unknown negotiation.
+* Added deterministic recommendations, focused regression fixtures and the
+  [application guide](linux/APPLICATIONS.md). No automatic remediation is added.
+
 ### Experimental v0.3.0
 
 * Added embedded, read-only Arch and pacman derivative dependency planning with

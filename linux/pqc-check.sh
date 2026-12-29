@@ -21,6 +21,7 @@
 #                     [--probe HOST:PORT[=SNI][,...]] [--probe-ssh HOST[:PORT][,...]]
 #                     [--no-local] [--skip-ports P1,P2] [--quiet] [--no-color]
 #                     [--upgrade [--dry-run | --apply]] [--json FILE] [--exit-zero]
+#                     [--applications [--json FILE]]
 #
 # Exit code: 0 = all OK, 1 = warnings, 2 = failures, 3 = usage/runtime error.
 # --json FILE writes the results as JSON (see README); --exit-zero returns 0
@@ -30,7 +31,7 @@ set -uo pipefail
 
 VERSION="1.1.0"
 ACTION="audit"
-UPGRADE=0; DRY_RUN=0
+UPGRADE=0; DRY_RUN=0; APPLICATIONS=0; APPLICATION_CONFLICT=0
 POLICY="hybrid"
 ROLLBACK_ID=""
 PROBE_TLS=""
@@ -788,7 +789,7 @@ do_rollback() {
   exit 0
 }
 
-# Keep single-file deployment. Only --upgrade needs distro Python and backend bindings.
+# Keep single-file deployment. Inventory needs Python; backend bindings are upgrade-only.
 dependency_planner() {
   /usr/bin/python3 -I -B - "$0" "$ACTION" "$POLICY" "$JSON_FILE" "$QUIET" "$EXIT_ZERO" "$VERSION" <<'PYAPT'
 import datetime
@@ -822,7 +823,8 @@ SERVICES = {"sshd", "nginx", "apache2", "haproxy", "dovecot", "postgres",
 
 
 def log(status, message):
-    checks.append(dict(status=status, section=report["backend"].upper() + " dependencies", message=message))
+    section = 'Applications' if action == 'applications' else report["backend"].upper() + " dependencies"
+    checks.append(dict(status=status, section=section, message=message))
     if quiet == "0" or status in ("WARN", "FAIL"):
         print(f"[{status}] {message}", flush=True)
 
@@ -833,8 +835,10 @@ def run(*args):
     return p.stdout.strip() if not p.returncode else None
 
 
-def runtime():
+def runtime(details=False):
     """Observe loaded objects, including stale mappings after a package change."""
+    if details:
+        return application_processes()
     mappings = set()
     for proc in Path("/proc").glob("[0-9]*"):
         try:
@@ -1865,12 +1869,368 @@ def pacman_plan():
     return 2 if plan["blocked"] else 1
 
 
+# Application inventory shares the standalone planner's report writer and helpers.
+# Never execute /proc/PID/exe, ldd, configuration hooks, or PATH-selected programs.
+APPLICATIONS = {
+    'ssh_client': ('OpenSSH client', ('ssh',), ('ssh',), ('-V',)),
+    'ssh_server': ('OpenSSH server', ('sshd',), ('sshd', 'sshd-session', 'sshd-auth'), ('-V',)),
+    'nginx': ('nginx', ('nginx',), ('nginx',), ('-V',)),
+    'apache': ('Apache', ('apache2', 'httpd'), ('apache2', 'httpd'), ('-v',)),
+    'haproxy': ('HAProxy', ('haproxy',), ('haproxy',), ('-vv',)),
+    'caddy': ('Caddy', ('caddy',), ('caddy',), ('version',)),
+    'curl': ('curl', ('curl',), ('curl',), ('--version',)),
+    'postfix': ('Postfix', ('postconf',), ('master',), ('-h', 'mail_version')),
+    'dovecot': ('Dovecot', ('dovecot',), ('dovecot',), ('--version',)),
+    'postgresql': ('PostgreSQL', ('postgres',), ('postgres', 'postmaster'), ('--version',)),
+    'exim': ('Exim', ('exim4', 'exim'), ('exim4', 'exim'), ('-bV',)),
+}
+CRYPTO_MAP = re.compile(r'/(?:lib(?:ssl|crypto|gnutls|boringssl|aws[-_]lc|rustls)[^/]*\.so[^/]*|mod_ssl\.so)(?: \(deleted\))?$')
+
+
+def trusted_file(path):
+    """Only root-owned, non-writable system files with equally safe parents."""
+    try:
+        path = Path(path).resolve(strict=True)
+        if not path.is_file() or not str(path).startswith(('/usr/', '/bin/', '/sbin/', '/lib/', '/lib64/')):
+            return None
+        for part in (path, *path.parents):
+            info = part.stat()
+            if info.st_uid != 0 or info.st_mode & 0o022:
+                return None
+        return str(path)
+    except OSError:
+        return None
+
+
+def application_binary(names, trusted=True):
+    roots = ['/usr/sbin', '/usr/bin', '/sbin', '/bin', '/usr/lib/postfix/bin', '/usr/lib/postfix/sbin']
+    roots += [str(p) for p in sorted(Path('/usr/lib/postgresql').glob('*/bin'))]
+    for name in names:
+        for root in roots:
+            location = Path(root) / name
+            candidate = trusted_file(location) if trusted else str(location) if location.is_file() else None
+            if candidate and os.access(candidate, os.X_OK):
+                return candidate
+    return None
+
+
+def app_command(executable, *args):
+    if not executable:
+        return None, 'missing_dependency'
+    try:
+        result = subprocess.run([executable, *args], capture_output=True, text=True,
+                                stdin=subprocess.DEVNULL, timeout=5,
+                                env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C', 'HOME': '/nonexistent'})
+        text = result.stdout + '\n' + result.stderr
+        if result.returncode == 0:
+            return text.strip(), None
+        # Return categories only: diagnostics may contain sensitive configuration.
+        reason = ('host_keys_unavailable' if re.search(r'no hostkeys|no host keys', text, re.I) else
+                  'permission_denied' if re.search(r'permission denied|operation not permitted', text, re.I) else
+                  'configuration_or_command_unavailable')
+        return None, reason
+    except subprocess.TimeoutExpired:
+        return None, 'timeout'
+    except (OSError, UnicodeError):
+        return None, 'command_unavailable'
+
+
+def application_owner(path):
+    if not path:
+        return None
+    # Query installed databases only. Do not initialize package planners or caches.
+    for tool, args in (('pacman', ('-Qqo', '--', path)),
+                       ('dpkg-query', ('-S', path)),
+                       ('rpm', ('-qf', '--queryformat', '%{NAME}', path))):
+        binary = application_binary((tool,))
+        if binary:
+            text, _ = app_command(binary, *args)
+            if text:
+                return sorted(set(line.split(': ')[0] for line in text.splitlines()))
+    return None
+
+
+def implementation(text):
+    # Specific alternatives first: compatibility strings may also mention OpenSSL.
+    for pattern, name in ((r'BoringSSL', 'BoringSSL'), (r'AWS[-_]LC', 'AWS-LC'),
+                          (r'LibreSSL', 'LibreSSL'), (r'GnuTLS', 'GnuTLS'),
+                          (r'rustls', 'Rustls'), (r'OpenSSL', 'OpenSSL')):
+        if re.search(pattern, text or '', re.I):
+            return name
+    return 'unknown'
+
+
+def application_processes():
+    """Inspect comm first; only relevant processes get executable/map inspection."""
+    rows, incomplete = [], False
+    names = {name for spec in APPLICATIONS.values() for name in spec[2]}
+    try:
+        procs = list(Path('/proc').glob('[0-9]*'))
+    except OSError:
+        return [], True
+    for proc in procs:
+        try:
+            name = (proc / 'comm').read_text().strip()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            incomplete = True
+            continue
+        if name not in names:
+            continue
+        row = dict(pid=int(proc.name), name=name, executable=None, libraries=[], visibility='complete')
+        try:
+            row['executable'] = os.readlink(proc / 'exe')
+        except FileNotFoundError:
+            continue
+        except OSError:
+            row['visibility'] = 'partial'
+        if name == 'master' and '/postfix/' not in (row['executable'] or ''):
+            continue
+        try:
+            for line in (proc / 'maps').read_text().splitlines():
+                fields = line.split(None, 5)
+                if len(fields) == 6 and CRYPTO_MAP.search(fields[5]):
+                    path = fields[5]
+                    item = dict(path=path, implementation=implementation(path), stale=path.endswith(' (deleted)'))
+                    if item not in row['libraries']:
+                        row['libraries'].append(item)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            row['visibility'] = 'partial'
+        rows.append(row)
+    # hidepid may hide other users entirely; absence then cannot establish stopped.
+    try:
+        if re.search(r'\bhidepid=(?!0(?:,|\s))', Path('/proc/mounts').read_text()):
+            incomplete = True
+    except OSError:
+        incomplete = True
+    return rows, incomplete
+
+
+CONFIG_PATHS = {
+    'ssh_client': ('/etc/ssh/ssh_config', '/etc/ssh/ssh_config.d/*.conf'),
+    'ssh_server': ('/etc/ssh/sshd_config', '/etc/ssh/sshd_config.d/*.conf'),
+    'nginx': ('/etc/nginx/nginx.conf', '/etc/nginx/conf.d/*.conf', '/etc/nginx/sites-enabled/*'),
+    'apache': ('/etc/apache2/apache2.conf', '/etc/apache2/mods-enabled/*.conf',
+               '/etc/apache2/sites-enabled/*', '/etc/apache2/conf-enabled/*.conf',
+               '/etc/httpd/conf/httpd.conf', '/etc/httpd/conf.d/*.conf', '/etc/httpd/conf/extra/*.conf'),
+    'haproxy': ('/etc/haproxy/haproxy.cfg', '/etc/haproxy/conf.d/*.cfg'),
+    'postfix': ('/etc/postfix/main.cf',),
+    'dovecot': ('/etc/dovecot/dovecot.conf', '/etc/dovecot/conf.d/*.conf'),
+}
+
+
+def group_restriction(value):
+    """A literal classical-only allowlist is a restriction; expressions stay unknown."""
+    tokens = re.split(r'[:,/\s]+', value.strip('"\'; '))
+    if not tokens or any(not t or t.startswith(('+', '-', '^', '@', '$', '?', '*')) for t in tokens):
+        return False
+    classical = re.compile(r'(?:X25519|X448|prime256v1|secp\d+r1|P-\d+|ffdhe\d+|'
+                           r'curve25519-sha256(?:@libssh.org)?|ecdh-sha2-nistp\d+|diffie-hellman-[\w@.-]+)', re.I)
+    return all(classical.fullmatch(t) for t in tokens)
+
+
+def application_config(key):
+    import glob
+    observations, inaccessible = [], False
+    for pattern in CONFIG_PATHS.get(key, ()):
+        paths = glob.glob(pattern) if '*' in pattern else [pattern]
+        for filename in paths[:128]:
+            try:
+                path = Path(filename)
+                if not path.is_file():
+                    continue
+                if path.stat().st_size > 1024 * 1024:
+                    inaccessible = True
+                    continue
+                text = path.read_text()
+            except (OSError, UnicodeError):
+                inaccessible = True
+                continue
+            for line in text.splitlines():
+                line = line.split('#', 1)[0].strip()
+                # Extract only algorithm values, never complete lines or includes.
+                patterns = {
+                    'ssh_client': r'^KexAlgorithms\s+(\S+)',
+                    'ssh_server': r'^KexAlgorithms\s+(\S+)',
+                    'nginx': r'^(?:ssl_ecdh_curve|(?:proxy_)?ssl_conf_command\s+(?:Groups|Curves))\s+([^;]+)',
+                    'apache': r'^SSLOpenSSLConfCmd\s+(?:Groups|Curves)\s+(.+)',
+                    'haproxy': r'^(ssl-default-(?:bind|server)-curves)\s+(.+)',
+                    'postfix': r'^tls_eecdh_auto_curves\s*=\s*(.+)',
+                    'dovecot': r'^ssl_curve_list\s*=\s*(.+)',
+                }
+                match = re.match(patterns[key], line, re.I)
+                scope = 'unspecified'
+                if key == 'haproxy':
+                    if match:
+                        scope = 'frontend' if 'bind' in match[1] else 'backend'
+                        value = match[2]
+                    else:
+                        match = re.match(r'^(bind|server|default-server)\s+.*?\bcurves\s+(\S+)', line, re.I)
+                        if not match:
+                            continue
+                        scope = 'frontend' if match[1].lower() == 'bind' else 'backend'
+                        value = match[2]
+                elif match:
+                    value = match[1]
+                    if key == 'nginx':
+                        scope = 'backend' if line.startswith('proxy_') else 'frontend'
+                else:
+                    continue
+                if group_restriction(value):
+                    observations.append(dict(scope=scope, finding='explicit_classical_group_allowlist'))
+    return dict(status='configuration_restricted' if observations else 'unknown',
+                effective='unknown', coverage='partial', inaccessible=inaccessible,
+                restrictions=observations)
+
+
+def application_version(key, text):
+    # Select only known version tokens; verbose output may contain build paths.
+    pattern = {
+        'ssh_client': r'OpenSSH_[\w.+-]+', 'ssh_server': r'OpenSSH_[\w.+-]+',
+        'nginx': r'nginx/[\w.+-]+', 'apache': r'Apache/[\w.+-]+',
+        'haproxy': r'HAProxy version\s+([\w.+~-]+)', 'caddy': r'\bv\d+[\w.+-]*',
+        'curl': r'curl [\w.+-]+', 'postfix': r'^\d+[\w.+-]*',
+        'dovecot': r'^\d+[\w.+-]*', 'postgresql': r'PostgreSQL\)\s+([\w.+-]+)',
+        'exim': r'Exim version\s+([\w.+-]+)',
+    }[key]
+    match = re.search(pattern, text or '')
+    return (match[1] if match.lastindex else match[0]) if match else None
+
+
+def application_inventory():
+    report.update(mode='applications', read_only=True, backend='applications', negotiations=[])
+    processes, hidden = runtime(details=True)
+    rows = []
+    for key, (label, binaries, names, flags) in APPLICATIONS.items():
+        path = application_binary(binaries)
+        location = path or application_binary(binaries, trusted=False)
+        instances = [dict(p) for p in processes if p['name'] in names]
+        row = dict(id=key, name=label, installed=True if location else ('unknown' if instances else False),
+                   executable=location, owning_packages=application_owner(location), version=None,
+                   running='running' if instances else 'unknown' if hidden else 'not_running',
+                   instances=instances, build_crypto=dict(implementation='unknown', version=None),
+                   reported_runtime_crypto=dict(implementation='unknown', version=None),
+                   version_output_crypto=dict(implementation='unknown', version=None),
+                   runtime_crypto=[], library_capability='unknown', application_capability='unknown',
+                   configuration=dict(status='unknown', effective='unknown', coverage='partial'),
+                   observed_negotiation='unknown', authentication_security='unknown',
+                   recommendations=[], limitations=[])
+        rows.append(row)
+        if not location and not instances:
+            row['application_capability'] = 'not_installed'
+            row['limitations'].append('No executable found in supported system locations; custom installs are unverified')
+            continue
+        text, error = app_command(path, *flags)
+        row['version'] = application_version(key, text)
+        if error:
+            row['limitations'].append('Version query: ' + error)
+        row['version_output_crypto']['implementation'] = implementation(text)
+        # Explicitly separate nginx/HAProxy build and reported runtime versions.
+        for marker, field in (('built with', 'build_crypto'), ('running with', 'reported_runtime_crypto'),
+                              ('Built with', 'build_crypto'), ('Running on', 'reported_runtime_crypto')):
+            match = re.search(re.escape(marker) + r'\s+(?:(?:OpenSSL|LibreSSL|BoringSSL|AWS[-_]LC)\s+version\s*:\s*)?(OpenSSL|LibreSSL|BoringSSL|AWS[-_]LC)\s+([0-9][\w.+-]*)', text or '')
+            if match:
+                row[field] = dict(implementation=implementation(match[1]), version=match[2])
+        for instance in instances:
+            for lib in instance['libraries']:
+                lib = dict(lib, owning_packages=application_owner(lib['path'].removesuffix(' (deleted)')))
+                if lib['implementation'] == 'unknown' and not lib['stale']:
+                    owners = lib['owning_packages'] or []
+                    branded = implementation(' '.join(owners))
+                    if branded != 'unknown':
+                        lib['implementation'] = branded
+                    elif any(re.fullmatch(r'libssl(?:1\.1|3|3t64)(?::[\w-]+)?', owner) for owner in owners):
+                        lib['implementation'] = 'OpenSSL'
+                if lib not in row['runtime_crypto']:
+                    row['runtime_crypto'].append(lib)
+        if key == 'caddy':
+            go, _ = app_command(application_binary(('go',)), 'version', '-m', path) if path else (None, None)
+            match = re.search(r':\s+(go\d+[\w.+-]*)', go or '')
+            row['go_build_version'] = match[1] if match else None
+            row['build_crypto'] = dict(implementation='Go crypto/tls', version=None)
+            row['limitations'].append('Standard Caddy TLS stack; custom modules and negotiated groups unverified')
+            row['recommendations'].append('Review the independently bundled Go TLS stack; system OpenSSL updates may have no effect')
+        if key == 'curl':
+            # curl --version describes its own TLS backend, not a listening service.
+            row['reported_runtime_crypto']['implementation'] = implementation(text)
+            match = re.search(r'(OpenSSL|LibreSSL|GnuTLS|rustls)/([\w.+-]+)', text or '', re.I)
+            if match:
+                row['reported_runtime_crypto']['version'] = match[2]
+            row['build_crypto'] = dict(implementation='unknown', version=None)
+            row['limitations'].append('Client TLS backend only; supported groups and service behavior unverified')
+        row['configuration'] = application_config(key)
+        if key in ('ssh_client', 'ssh_server'):
+            row['authentication_note'] = 'Hybrid key exchange does not establish post-quantum authentication or signature security'
+            if key == 'ssh_client':
+                supported, reason = app_command(path, '-Q', 'kex')
+                row['application_capability'] = family(supported)
+                row['limitations'].append('Client configuration is partial; user/Host/Match/Include and preferences are not evaluated')
+            else:
+                supported, reason = app_command(path, '-T', '-f', '/dev/null')
+                effective, effective_reason = app_command(path, '-T')
+                row['application_capability'] = family(kex_list(supported))
+                row['default_offer'] = row['application_capability']
+                if row['application_capability'] == 'classical_only':
+                    row['application_capability'] = 'unknown'
+                effective_kex = kex_list(effective)
+                row['configuration']['effective'] = family(effective_kex)
+                if effective_kex and group_restriction(effective_kex):
+                    row['configuration']['status'] = 'configuration_restricted'
+                row['limitations'].append('Server baseline is the default-config offer, not an exhaustive supported-algorithm query; Match contexts and custom instance configs unverified')
+                if effective_reason:
+                    row['limitations'].append('Server effective configuration: ' + effective_reason)
+                    if effective_reason in ('permission_denied', 'host_keys_unavailable'):
+                        row['recommendations'].append('Repeat the server audit with permissions to read its configuration and host keys')
+            if reason:
+                row['limitations'].append('Supported key exchange query: ' + reason)
+        if row['configuration']['status'] == 'configuration_restricted':
+            row['recommendations'].append('Review SSH key exchange preferences' if key.startswith('ssh_') else 'Review TLS group restrictions in the indicated scopes')
+        if any(lib['stale'] for lib in row['runtime_crypto']):
+            row['recommendations'].append('Plan a service restart for deleted cryptographic library mappings after reviewing availability requirements')
+        if any(p['visibility'] != 'complete' for p in instances) or row['configuration'].get('inaccessible') or hidden:
+            row['recommendations'].append('Repeat the audit with sufficient permissions for configuration and runtime mappings')
+        if key == 'apache':
+            row['mod_ssl'] = 'loaded' if any('/mod_ssl.so' in lib['path'] for lib in row['runtime_crypto']) else 'unknown'
+        if key not in ('ssh_client', 'ssh_server'):
+            row['recommendations'].append('Verify TLS negotiation using a compatible client and an endpoint with established ownership')
+        else:
+            row['recommendations'].append('Verify SSH negotiation using a compatible peer; hybrid exchange does not protect authentication signatures')
+        row['limitations'].append('Library presence and package versions do not establish application hybrid capability')
+    report['applications'] = rows
+    detected = [row for row in rows if row['installed'] is not False or row['instances']]
+    summary = dict(detected=len(detected), observed_hybrid=0,
+                   configuration_restricted=sum(row['configuration']['status'] == 'configuration_restricted' for row in detected),
+                   further_verification=len(detected))
+    report['application_summary'] = summary
+    if quiet == '0':
+        print(f"{'Application':<18} {'TLS/SSH stack':<19} {'Capability':<22} Negotiated")
+        for row in rows:
+            stack = ','.join(sorted({lib['implementation'] for lib in row['runtime_crypto'] if lib['implementation'] != 'unknown'})) or row['reported_runtime_crypto']['implementation']
+            if stack == 'unknown':
+                stack = row['build_crypto']['implementation']
+            if stack == 'unknown':
+                stack = row['version_output_crypto']['implementation']
+            state = row['application_capability']
+            if row['configuration']['status'] == 'configuration_restricted':
+                state += ' / restricted'
+            print(f"{row['name']:<18} {stack:<19} {state:<22} unknown")
+        print('Applications: {detected}; observed hybrid: {observed_hybrid}; configuration restrictions: '
+              '{configuration_restricted}; further verification: {further_verification}'.format(**summary))
+    log('WARN' if detected else 'INFO', 'Passive application inventory: negotiation and authentication require separate verification')
+    return 1 if detected else 0
+
+
 def main():
     global apt, apt_pkg
     try:
-        backend, command = detect_backend()
+        backend, command = (None, None) if action == "applications" else detect_backend()
         report["backend"] = backend
-        if backend == "apt":
+        if action == "applications":
+            rc = application_inventory()
+        elif backend == "apt":
             import apt
             import apt_pkg
             apt_pkg.config.set("Dir::Cache::srcpkgcache", "")
@@ -1915,11 +2275,16 @@ PYAPT
 
 while [[ $# -gt 0 ]]; do
   case $1 in
+    --apply|--rollback|--upgrade|--dry-run|--policy|--probe|--probe-ssh|--no-local|--skip-ports|--timeout)
+      APPLICATION_CONFLICT=1 ;;
+  esac
+  case $1 in
     --json|--policy|--probe|--probe-ssh|--skip-ports|--timeout)
       [[ -n ${2:-} && $2 != --* ]] || die "$1 requires a value" ;;
   esac
   case $1 in
     --upgrade) UPGRADE=1 ;;
+    --applications) APPLICATIONS=1 ;;
     --dry-run) DRY_RUN=1 ;;
     --apply) [[ $ACTION != rollback ]] || die "conflicting actions"; ACTION=apply ;;
     --rollback) [[ $ACTION != apply ]] || die "conflicting actions"; ACTION=rollback; [[ ${2:-} =~ ^[0-9]{8}-[0-9]{6}$ ]] && { ROLLBACK_ID=$2; shift; } ;;
@@ -1939,6 +2304,14 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
+
+if (( APPLICATIONS )); then
+  (( APPLICATION_CONFLICT == 0 )) || die "--applications accepts only --json, --quiet, --no-color and --exit-zero"
+  [[ -x /usr/bin/python3 ]] || die "--applications requires Python 3"
+  ACTION=applications
+  dependency_planner
+  exit $?
+fi
 
 if (( UPGRADE )); then
   [[ $ACTION != rollback && $LOCAL == 1 && -z $PROBE_TLS$PROBE_SSH && $SKIP_PORTS == 22 && $TIMEOUT == 4 ]] ||

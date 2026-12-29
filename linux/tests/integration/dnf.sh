@@ -29,6 +29,7 @@ run_plan() {
   bash linux/pqc-check.sh --upgrade "$@" || rc=$?
   test "$rc" -le 2
 }
+python3 linux/tests/integration/applications.py
 run_plan --dry-run --json /tmp/dnf-plan.json
 python3 linux/tests/check_dnf.py /tmp/dnf-plan.json "$manager"
 rc=0

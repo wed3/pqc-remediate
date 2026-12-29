@@ -29,6 +29,7 @@ trap finish EXIT
 docker cp linux "$id":/
 docker cp compatibility "$id":/
 docker exec "$id" bash linux/tests/integration/setup.sh "$mode"
+docker exec "$id" python3 linux/tests/integration/applications.py
 docker exec "$id" python3 linux/tests/check_apt_api.py
 docker exec "$id" python3 -B -m unittest discover -s linux/tests
 docker exec "$id" python3 -B linux/tests/integration/check.py "$mode"

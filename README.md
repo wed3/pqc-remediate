@@ -14,6 +14,15 @@ Run a read only audit:
 ./linux/pqc-check.sh
 ```
 
+Inventory application TLS/SSH stacks without network probes:
+
+```sh
+./linux/pqc-check.sh --applications --json applications.json
+```
+
+See [application inventory](linux/APPLICATIONS.md) for supported services,
+permission requirements and conservative classification limits.
+
 If the installed packages already support ML-KEM, you can update the OpenSSH and nginx configs with:
 
 ```sh

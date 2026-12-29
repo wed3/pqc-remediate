@@ -23,6 +23,7 @@ run_plan() {
   bash linux/pqc-check.sh --upgrade "$@" || rc=$?
   test "$rc" -le 2
 }
+python linux/tests/integration/applications.py
 run_plan --dry-run --json /tmp/pacman-plan.json
 python linux/tests/check_pacman.py /tmp/pacman-plan.json
 rc=0
