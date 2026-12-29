@@ -21,7 +21,10 @@ Inventory application TLS/SSH stacks without network probes:
 ```
 
 See [application inventory](linux/APPLICATIONS.md) for supported services,
-permission requirements and conservative classification limits.
+permission requirements and conservative classification limits. See
+[authentication and targeted previews](linux/AUTHENTICATION.md) for SSH/TLS
+signature detection and `--remediate nginx|ssh-client|ssh-server --dry-run`.
+Targeted apply is unavailable; previews never change service configuration.
 
 If the installed packages already support ML-KEM, you can update the OpenSSH and nginx configs with:
 

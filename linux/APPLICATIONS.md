@@ -76,7 +76,10 @@ sharing. No local report needs to be committed.
 | not_installed / not_running | Installation or process status, separate from algorithm/configuration fields |
 | observed_negotiation | Always unknown in passive inventory; no readiness assertion |
 | negotiation_status | not_tested in passive inventory; displayed as "not tested" |
-| authentication_security | Unknown; hybrid exchange alone establishes no signature or authentication protection |
+| authentication_security | Aggregate remains unknown; see independent authentication observations |
+| authentication | Supported/configured SSH signatures, public host key types and separate untested negotiation/user authentication |
+| certificates | Readable nginx/Apache leaf public keys, issuer signatures, parameters and expiration; unavailable otherwise |
+| recommendation_actions | Configuration review, application/backend upgrade review or capability verification, with reasons |
 
 No application is declared ready from a package version, library mapping, absent
 override, configuration token or Go version. `potentially_capable` is reserved
@@ -127,3 +130,6 @@ permissions and separate negotiation verification. They never authorize a
 package upgrade, replacement crypto build or automatic application remediation.
 Exit status is 1 when detected applications need verification, 0 when none are
 found, and 3 for usage/runtime errors; `--exit-zero` masks findings only.
+
+See [authentication and remediation previews](AUTHENTICATION.md) for algorithm
+recognition, detection confidence, explicit probes and application selection.

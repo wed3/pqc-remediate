@@ -10,8 +10,8 @@
 #     WireGuard, PostgreSQL: checked, with the fix to apply by hand
 #   - every listening TCP port: real TLS handshakes, so containers, Java
 #     apps and anything else with its own TLS stack are measured too
-#   - signatures (SSH host keys, certificates): inventoried only; there is
-#     nothing to switch yet, see README
+#   - signatures (SSH host keys, certificates): inventoried independently
+#     from key exchange; keys and certificates are never migrated
 #
 # Default is a read-only audit. --apply changes sshd, the ssh client and
 # nginx only, with a backup, a syntax check and a reload; --rollback undoes
@@ -22,6 +22,7 @@
 #                     [--no-local] [--skip-ports P1,P2] [--quiet] [--no-color]
 #                     [--upgrade [--dry-run | --apply]] [--json FILE] [--exit-zero]
 #                     [--applications [--json FILE]]
+#                     [--remediate nginx|ssh-client|ssh-server --dry-run]
 #
 # Exit code: 0 = all OK, 1 = warnings, 2 = failures, 3 = usage/runtime error.
 # --json FILE writes the results as JSON (see README); --exit-zero returns 0
@@ -31,7 +32,7 @@ set -uo pipefail
 
 VERSION="1.1.0"
 ACTION="audit"
-UPGRADE=0; DRY_RUN=0; APPLICATIONS=0; APPLICATION_CONFLICT=0
+UPGRADE=0; DRY_RUN=0; APPLICATIONS=0; APPLICATION_CONFLICT=0; REMEDIATE=""; REMEDIATION_CONFLICT=0
 POLICY="hybrid"
 ROLLBACK_ID=""
 PROBE_TLS=""
@@ -87,7 +88,7 @@ rec() { [ -n "$JREC" ] || return 0; printf '%s\037%s\037%s\n' "$1" "$CUR_SECTION
 negotiation() {
   local algorithm=${2:-unknown} family=unknown
   case $algorithm in
-    mlkem768x25519-sha256|X25519MLKEM768|SecP384r1MLKEM1024) family=hybrid_mlkem ;;
+    mlkem768x25519-sha256|mlkem768nistp256-sha256|X25519MLKEM768|SecP384r1MLKEM1024) family=hybrid_mlkem ;;
     sntrup761x25519-sha512|sntrup761x25519-sha512@openssh.com) family=hybrid_sntrup ;;
     curve25519-*|ecdh-sha2-*|diffie-hellman-*|X25519|X448|P-256|P-384|P-521) family=classical_only ;;
     *) algorithm=unknown ;;
@@ -109,6 +110,11 @@ write_json() {
       live[++m] = "{\"protocol\":" esc(a[2]) ",\"algorithm\":" esc(a[3]) ",\"family\":" esc(a[4]) ",\"enforcement\":" esc(a[5]) ",\"endpoint\":" esc($3) "}"
       next
     }
+    $1 ~ /^SIGNATURE:/ {
+      split($1, a, ":")
+      signatures[++ns] = "{\"protocol\":" esc(a[2]) ",\"role\":" esc(a[2] == "ssh" ? "host_key" : "handshake") ",\"algorithm\":" esc(a[3]) ",\"status\":" esc(a[3] == "unknown" ? "unknown" : "observed") ",\"endpoint\":" esc($3) ",\"successful_user_authentication\":\"not_tested\"}"
+      next
+    }
     $1 == "HINT" { if (n) h[n] = (h[n] == "" ? $3 : h[n] "; " $3); next }
     { n++; st[n] = $1; se[n] = $2; ms[n] = $3 }
     END {
@@ -122,6 +128,8 @@ write_json() {
       }
       printf "%s],\n  \"negotiations\": [", (n ? "\n  " : "")
       for (i = 1; i <= m; i++) printf "%s%s", (i>1 ? "," : ""), live[i]
+      printf "],\n  \"authentication_observations\": ["
+      for (i = 1; i <= ns; i++) printf "%s%s", (i>1 ? "," : ""), signatures[i]
       print "]}"
     }' "$JREC" >"$destination" && mv -fT -- "$destination" "$JSON_FILE" || {
       rm -f -- "$destination"
@@ -299,11 +307,24 @@ tls_extras() {
   elif [[ $POLICY == cnsa ]]; then pwarn "  SecP384r1MLKEM1024 (ML-KEM-1024 + P-384) not accepted"; hint "group list: $NGINX_CNSA"; fi
   # CA keys: the CAs the server sends (leaf excluded), plus the root the chain ends
   # at in the local trust store, which servers usually don't send
-  local full tmp certs vrc i curve ski aki subj tski taki root ca p256=()
+  local full tmp certs vrc i curve ski aki subj tski taki root ca signature digest scheme metadata p256=()
   full=$(timeout "$TIMEOUT" "$OPENSSL_BIN" s_client -showcerts "${args[@]}" </dev/null 2>/dev/null)
+  signature=$(sed -n 's/^Peer signature type: *//p' <<<"$full" | head -n1)
+  digest=$(sed -n 's/^Peer signing digest: *//p' <<<"$full" | head -n1)
+  scheme=$(sed -n 's/^Peer signature scheme: *//p' <<<"$full" | head -n1)
+  rec "SIGNATURE:tls:${scheme:-unknown}" "$host:$port"
+  info "$host:$port: TLS handshake signature scheme: ${scheme:-unknown}; peer signature type: ${signature:-unavailable}; digest: ${digest:-unavailable}"
+
   tmp=$(mktemp) || return
   sed -n '/-BEGIN CERTIFICATE-/,/-END CERTIFICATE-/p' <<<"$full" >"$tmp"
-  certs=$("$OPENSSL_BIN" storeutl -noout -text -certs "$tmp" 2>/dev/null | awk "$CA_AWK" | awk -F'|' '$5!=""')
+  metadata=$("$OPENSSL_BIN" storeutl -noout -text -certs "$tmp" 2>/dev/null)
+  if [[ -x /usr/bin/python3 ]]; then
+    printf '%s' "$metadata" >"$tmp"
+    while IFS= read -r signature; do info "$host:$port: served certificate (leaf then chain): $signature"; done < <(
+      ACTION=certificate_text REMEDIATE="$tmp" JSON_FILE="" dependency_planner
+    )
+  fi
+  certs=$(awk "$CA_AWK" <<<"$metadata" | awk -F'|' '$5!=""')
   rm -f "$tmp"
   [[ -z $certs ]] && return 0
   vrc=$(sed -n 's/^ *Verify return code: \([0-9]*\).*/\1/p' <<<"$full" | tail -n1)
@@ -341,8 +362,8 @@ load_roots() {
 }
 # probe_ssh HOST PORT LABEL
 probe_ssh() {
-  local host=$1 port=$2 label=${3:-ssh://$1:$2} out kex srv classic
-  local base=(-vv -o BatchMode=yes -o PreferredAuthentications=none -o StrictHostKeyChecking=no
+  local host=$1 port=$2 label=${3:-ssh://$1:$2} out kex srv classic host_algorithm
+  local base=(-vv -F /dev/null -o IdentityAgent=none -o IdentitiesOnly=yes -o IdentityFile=none -o BatchMode=yes -o PreferredAuthentications=none -o StrictHostKeyChecking=no
               -o UserKnownHostsFile=/dev/null -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout="$TIMEOUT"
               -o LogLevel=DEBUG2 -p "$port")
   out=$(timeout $((TIMEOUT+2)) ssh "${base[@]}" "pqc-probe@$host" true 2>&1)
@@ -352,6 +373,13 @@ probe_ssh() {
   kex=$(sed -n 's/^debug1: kex: algorithm: //p' <<<"$out" | head -n1)
   # An algorithm selection before NEWKEYS can still be followed by failure.
   [[ $out == *"debug1: SSH2_MSG_NEWKEYS received"* ]] || kex=""
+  host_algorithm=unknown
+  if [[ $out == *"debug1: SSH2_MSG_NEWKEYS received"* ]]; then
+    host_algorithm=$(sed -n 's/^debug1: kex: host key algorithm: //p' <<<"$out" | head -n1)
+  fi
+  rec "SIGNATURE:ssh:${host_algorithm:-unknown}" "$label"
+  info "$label: observed host key algorithm: ${host_algorithm:-unknown}; successful user authentication: not tested (disabled)"
+
   if [[ -z $srv ]]; then negotiation ssh unknown unknown "$label"; info "$label: no SSH answer"; return; fi
   if [[ ,$srv, == *,mlkem768x25519-sha256,* ]]; then
     if [[ $POLICY == strict ]]; then
@@ -462,12 +490,21 @@ ssh_pq_list() {   # PQ kex this OpenSSH supports, in preference order
   done
 }
 
+authentication_details() {
+  [[ -x /usr/bin/python3 ]] || { info "authentication: unavailable (Python 3 required)"; return; }
+  local detail
+  while IFS= read -r detail; do info "$detail"; done < <(
+    ACTION=authentication_details REMEDIATE="$1" JSON_FILE="" dependency_planner
+  )
+}
+
 check_sshd() {
   section "OpenSSH server"
   local sshd; sshd=$(command -v sshd || ls /usr/sbin/sshd 2>/dev/null || true)
   if [[ -z $sshd ]]; then info "sshd not installed"; return; fi
   info "$(ssh -V 2>&1)"
-  if ! is_root; then info "sshd -T needs root, server config not checked"; return; fi
+  authentication_details ssh-server
+  if ! is_root; then info "sshd -T validation unavailable without host key permissions; see authentication configuration source"; return; fi
   local eff pq classical
   eff=$("$sshd" -T 2>/dev/null | awk 'tolower($1)=="kexalgorithms"{print $2}')
   [[ -n $eff ]] || { fail "sshd -T failed, cannot read the effective configuration"; return; }
@@ -483,15 +520,6 @@ check_sshd() {
   else
     fail "no PQ key exchange accepted: $eff"; status=fix
   fi
-  # host keys: signatures stay classical for now (no standard ML-DSA host keys yet)
-  local f
-  for f in /etc/ssh/ssh_host_*_key.pub; do
-    [[ -r $f ]] || continue
-    local kt; kt=$(ssh-keygen -lf "$f" 2>/dev/null | awk '{print $4, $1 " bits"}')
-    [[ -z $kt ]] && { info "$f: unreadable host key (stale file?)"; continue; }
-    if [[ $kt =~ ^\(RSA\)\ (1024|2048)\  ]]; then info "host key $kt: classical; RSA-2048 is 112-bit security, NIST deprecates it after 2030"
-    else info "host key $kt (classical signature, nothing to change yet)"; fi
-  done
   [[ $status == fix && $ACTION == apply ]] && apply_sshd "$sshd" "$eff"
   [[ $status == fix && $ACTION == audit ]] && hint "run with --apply to fix"
 }
@@ -529,6 +557,7 @@ apply_sshd() {
 check_ssh_client() {
   section "OpenSSH client"
   have ssh || { info "ssh client not installed"; return; }
+  authentication_details ssh-client
   local eff first pq
   eff=$(ssh -G pqc-check.invalid 2>/dev/null | awk 'tolower($1)=="kexalgorithms"{print $2}')
   first=${eff%%,*}
@@ -698,17 +727,12 @@ check_other_services() {
 
 check_certs() {
   section "Certificates (signatures: inventory only)"
-  is_root || { info "needs root"; return; }
-  local files f alg
-  files=$( { nginx -T 2>/dev/null | sed -n 's/^[[:space:]]*ssl_certificate[[:space:]]\+\([^;]*\);.*/\1/p';
-             grep -rhoE '^[[:space:]]*SSLCertificateFile[[:space:]]+[^[:space:]]+' /etc/apache2 /etc/httpd 2>/dev/null | awk '{print $2}'; } | sort -u )
-  [[ -z $files ]] && { info "no certificate referenced by nginx/Apache"; return; }
-  while read -r f; do
-    [[ -r $f ]] || continue
-    alg=$("$OPENSSL_BIN" x509 -in "$f" -noout -text 2>/dev/null | sed -n 's/^ *Public Key Algorithm: //p;s/^ *Public-Key: (\(.*\))/\1/p;s/^ *NIST CURVE: //p' | paste -sd' ')
-    info "$f: $alg, expires $("$OPENSSL_BIN" x509 -in "$f" -noout -enddate 2>/dev/null | cut -d= -f2)"
-  done <<<"$files"
-  hint "no public CA issues ML-DSA certificates yet: keep these, plan ML-DSA for internal PKI (see README)"
+  [[ -x /usr/bin/python3 ]] || { info "certificate signatures unavailable (Python 3 required)"; return; }
+  local detail
+  while IFS= read -r detail; do info "$detail"; done < <(
+    ACTION=certificate_details REMEDIATE="" JSON_FILE="" dependency_planner
+  )
+  hint "public key, issuer signature and handshake signature are separate; certificate replacement requires administrator review"
 }
 
 check_live() {
@@ -791,7 +815,7 @@ do_rollback() {
 
 # Keep single-file deployment. Inventory needs Python; backend bindings are upgrade-only.
 dependency_planner() {
-  /usr/bin/python3 -I -B - "$0" "$ACTION" "$POLICY" "$JSON_FILE" "$QUIET" "$EXIT_ZERO" "$VERSION" <<'PYAPT'
+  /usr/bin/python3 -I -B - "$0" "$ACTION" "$POLICY" "$JSON_FILE" "$QUIET" "$EXIT_ZERO" "$VERSION" "$REMEDIATE" <<'PYAPT'
 import datetime
 import email.utils
 import hashlib
@@ -806,7 +830,8 @@ import sys
 import tempfile
 import time
 
-script, action, policy, output, quiet, zero, version = sys.argv[1:]
+script, action, policy, output, quiet, zero, version = sys.argv[1:8]
+remediation_target = sys.argv[8] if len(sys.argv) > 8 else ""
 os.environ.update(LC_ALL="C", PATH="/usr/sbin:/usr/bin:/sbin:/bin")
 checks = []
 report = dict(tool="pqc-check", version=version, os="linux", host=platform.node(),
@@ -823,7 +848,7 @@ SERVICES = {"sshd", "nginx", "apache2", "haproxy", "dovecot", "postgres",
 
 
 def log(status, message):
-    section = 'Applications' if action == 'applications' else report["backend"].upper() + " dependencies"
+    section = 'Applications' if action in ('applications', 'remediation_preview') else report["backend"].upper() + " dependencies"
     checks.append(dict(status=status, section=section, message=message))
     if quiet == "0" or status in ("WARN", "FAIL"):
         print(f"[{status}] {message}", flush=True)
@@ -858,7 +883,7 @@ def runtime(details=False):
 
 def family(algorithms):
     tokens = set(re.split(r"[:,\s]+", algorithms or ""))
-    if tokens.intersection({SSH, TLS, "X25519MLKEM768", "SecP384r1MLKEM1024"}):
+    if tokens.intersection({SSH, "mlkem768nistp256-sha256", TLS, "X25519MLKEM768", "SecP384r1MLKEM1024"}):
         return "hybrid_mlkem"
     if tokens.intersection({"sntrup761x25519-sha512", "sntrup761x25519-sha512@openssh.com"}):
         return "hybrid_sntrup"
@@ -2116,8 +2141,246 @@ def application_version(key, text):
     return (match[1] if match.lastindex else match[0]) if match else None
 
 
+# Exact identifiers verified by native OpenSSH queries, OpenSSL documentation,
+# and RFC 10073. Unrecognized names are retained without a security assertion.
+COMPOSITE_SIGNATURES = {
+    'id-MLDSA44-Ed25519-SHA512': 39,
+    'id-MLDSA44-ECDSA-P256-SHA256': 40,
+    'id-MLDSA65-ECDSA-P256-SHA512': 45,
+    'id-MLDSA65-ECDSA-P384-SHA512': 46,
+    'id-MLDSA65-Ed25519-SHA512': 48,
+    'id-MLDSA87-Ed448-SHAKE256': 51,
+}
+
+
+def signature_family(algorithm):
+    value = (algorithm or '').lower()
+    if value in ('ssh-mldsa44-ed25519', 'ssh-mldsa44-ed25519-cert'):
+        return 'hybrid_mldsa_ed25519'
+    for name, oid in COMPOSITE_SIGNATURES.items():
+        if value in (name.lower(), '1.3.6.1.5.5.7.6.' + str(oid)):
+            return 'hybrid_mldsa_ed25519' if 'ed25519' in name.lower() else 'hybrid_signature'
+    if value in {alias for size in (44, 65, 87) for alias in (f'ml-dsa-{size}', f'mldsa{size}', f'id-ml-dsa-{size}')} or value in (
+            '2.16.840.1.101.3.4.3.17', '2.16.840.1.101.3.4.3.18', '2.16.840.1.101.3.4.3.19'):
+        return 'post_quantum_mldsa'
+    if re.fullmatch(r'(?:ssh-rsa|rsa-sha2-(?:256|512))(?:-cert-v01@openssh.com)?', value) or value in (
+            'rsaencryption', 'rsassa-pss', 'rsa-pss', 'rsa') or re.fullmatch(r'sha(?:1|224|256|384|512)withrsaencryption', value):
+        return 'classical_rsa'
+    ecdsa = {f'ecdsa-sha2-nistp{size}{suffix}' for size in (256, 384, 521)
+             for suffix in ('', '-cert-v01@openssh.com')}
+    ecdsa.update(prefix + 'ecdsa-sha2-nistp256' + suffix
+                 for prefix in ('sk-', 'webauthn-sk-')
+                 for suffix in ('@openssh.com', '-cert-v01@openssh.com'))
+    if value in ecdsa or value in ('idecpublickey', 'ecdsa') or re.fullmatch(r'ecdsa-with-sha(?:1|224|256|384|512)', value):
+        return 'classical_ecdsa'
+    if value in ('ssh-ed25519', 'ssh-ed25519-cert-v01@openssh.com', 'ed25519',
+                 'sk-ssh-ed25519@openssh.com', 'sk-ssh-ed25519-cert-v01@openssh.com'):
+        return 'classical_ed25519'
+    if value == 'ed448':
+        return 'classical_ed448'
+    return 'unknown'
+
+
+def signature_algorithms(text):
+    # Queries and effective directives contain algorithm identifiers only.
+    return [dict(algorithm=a, family=signature_family(a))
+            for a in re.split(r'[,\s]+', (text or '').strip()) if a]
+
+
+def public_host_keys(directory=Path('/etc/ssh')):
+    rows, inaccessible = [], False
+    try:
+        paths = sorted(directory.glob('ssh_host_*_key.pub'))
+        for path in paths:
+            try:
+                # Never infer a private filename or call ssh-keygen on one.
+                if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
+                    inaccessible = True
+                    continue
+                with path.open() as public:
+                    fields = public.readline(65536).split()
+                if len(fields) < 2 or fields[0].startswith('-----'):
+                    inaccessible = True
+                    continue
+                # Drop encoded key bytes, comments and fingerprints.
+                rows.append(dict(algorithm=fields[0], family=signature_family(fields[0])))
+            except (OSError, UnicodeError):
+                inaccessible = True
+    except OSError:
+        inaccessible = True
+    return dict(status='observed' if rows else 'unavailable', keys=rows, inaccessible=inaccessible,
+                coverage='standard public host key filenames only; configured use unverified')
+
+
+def client_signature_config():
+    import glob
+    values, inaccessible = [], False
+    for pattern in CONFIG_PATHS['ssh_client']:
+        for filename in (glob.glob(pattern) if '*' in pattern else [pattern])[:128]:
+            try:
+                path = Path(filename)
+                if not path.is_file():
+                    continue
+                if path.stat().st_size > 1024 * 1024:
+                    inaccessible = True
+                    continue
+                for line in path.read_text().splitlines():
+                    fields = line.split('#', 1)[0].split()
+                    if len(fields) == 2 and fields[0].lower() in (
+                            'hostkeyalgorithms', 'pubkeyacceptedalgorithms', 'kexalgorithms'):
+                        values.append(fields[0] + ' ' + fields[1])
+            except (OSError, UnicodeError):
+                inaccessible = True
+    return '\n'.join(values), 'permission_or_coverage_incomplete' if inaccessible else None
+
+
+def ssh_authentication(key, path, effective=None, source=None):
+    ssh = path if key == 'ssh_client' else application_binary(('ssh',))
+    supported, reason = app_command(ssh, '-Q', 'HostKeyAlgorithms') if ssh else (None, 'missing_dependency')
+    signatures, signature_reason = app_command(ssh, '-Q', 'sig') if ssh else (None, 'missing_dependency')
+    if key == 'ssh_client':
+        effective, config_reason = client_signature_config()
+        source = 'system directives; partial; Host/Match/Include/user precedence unevaluated'
+    else:
+        config_reason = None
+    # Keep modifier expressions raw; they are not selected or expanded algorithms.
+    configured = ssh_directive(effective, 'hostkeyalgorithms')
+    accepted = ssh_directive(effective, 'pubkeyacceptedalgorithms')
+    return dict(supported_host_algorithms=signature_algorithms(supported),
+                supported_signature_algorithms=signature_algorithms(signatures),
+                capability_source='ssh executable; server capability unverified' if key == 'ssh_server' else 'ssh -Q',
+                capability_status=reason or signature_reason or 'observed',
+                configured_host_algorithms=signature_algorithms(configured),
+                accepted_user_signature_algorithms=signature_algorithms(accepted),
+                configuration_source=source, configuration_status=config_reason or ('observed' if configured or accepted else 'unavailable'),
+                public_host_keys=public_host_keys() if key == 'ssh_server' else None,
+                observed_host_signature=dict(status='not_tested', algorithm='unknown', family='unknown'),
+                successful_user_authentication=dict(status='not_tested', algorithm='unknown', family='unknown'))
+
+
+def certificate_metadata(text):
+    def field(pattern):
+        match = re.search(pattern, text or '', re.M)
+        return match[1].strip() if match else 'unknown'
+    public = field(r'^\s*Public Key Algorithm:\s*(.+)')
+    issuer = field(r'^\s*Signature Algorithm:\s*(.+)')
+    parameters = re.findall(r'^\s*(?:Public-Key:|ASN1 OID:|NIST CURVE:)\s*(.+)', text or '', re.M)
+    return dict(public_key=dict(algorithm=public, family=signature_family(public)),
+                issuer_signature=dict(algorithm=issuer, family=signature_family(issuer)),
+                parameters=[v.strip() for v in parameters],
+                not_after=field(r'^\s*Not After\s*:\s*(.+)'),
+                handshake_signature=dict(status='not_tested', algorithm='unknown'))
+
+
+def application_certificates(key):
+    import glob
+    rows, inaccessible = [], False
+    if key not in ('nginx', 'apache'):
+        return dict(status='unavailable', certificates=[], coverage='not inspected')
+    openssl = application_binary(('openssl',))
+    seen = set()
+    for pattern in CONFIG_PATHS[key]:
+        for filename in (glob.glob(pattern) if '*' in pattern else [pattern])[:128]:
+            try:
+                config = Path(filename)
+                if not config.is_file():
+                    continue
+                if config.stat().st_size > 1024 * 1024:
+                    inaccessible = True
+                    continue
+                lines = config.read_text().splitlines()
+            except (OSError, UnicodeError):
+                inaccessible = True
+                continue
+            for line in lines:
+                match = re.match(r'^\s*(?:ssl_certificate\s+|SSLCertificateFile\s+)([^;#]+)', line, re.I)
+                if not match:
+                    continue
+                cert = match[1].strip().strip('"\'')
+                # No variable expansion, relative paths, private-key directives or hooks.
+                if not cert.startswith('/') or any(c in cert for c in '$*\n') or cert in seen:
+                    inaccessible = True
+                    continue
+                seen.add(cert)
+                text, reason = app_command(openssl, 'x509', '-in', cert, '-noout', '-text')
+                if reason:
+                    inaccessible = True
+                    continue
+                rows.append(certificate_metadata(text))
+    return dict(status='observed' if rows else 'unavailable', certificates=rows,
+                inaccessible=inaccessible, coverage='leaf certificates in supported config paths; includes partial')
+
+
+def remediation_preview(target):
+    key = {'ssh-client': 'ssh_client', 'ssh-server': 'ssh_server', 'nginx': 'nginx'}[target]
+    report.update(mode='remediation_preview', backend='applications', read_only=True, negotiations=[], authentication_observations=[])
+    path = application_binary(APPLICATIONS[key][1])
+    current, changes, blockers = {}, [], ['Targeted apply is unavailable; preview only']
+    if not path:
+        blockers.append('Trusted application executable unavailable')
+    elif key.startswith('ssh_'):
+        if key == 'ssh_server':
+            text, reason, source = application_sshd_config(path)
+        else:
+            text, reason = client_signature_config()
+            source = 'system directives; partial; precedence unevaluated'
+        allowed = (kex_list(text) or '').split(',') if kex_list(text) else []
+        current = dict(KexAlgorithms=allowed, source=source)
+        supported, error = app_command(application_binary(('ssh',)), '-Q', 'kex')
+        # Reorder only algorithms already allowed; never add to an administrator allowlist.
+        choices = [a for a in allowed if a in (supported or '').splitlines() and a.startswith(('mlkem', 'sntrup'))]
+        want = choices + [a for a in allowed if a not in choices]
+        if choices and want != allowed and not allowed[0].startswith(('mlkem', 'sntrup')):
+            changes.append(dict(directive='KexAlgorithms', current=','.join(allowed), proposed=','.join(want),
+                                reason='Prefer an already allowed supported hybrid; retain the complete allowlist'))
+        if not choices:
+            blockers.append('No supported hybrid in the effective allowlist; administrator review required')
+        if reason or error or not allowed:
+            blockers.append('Effective configuration or capability unavailable; no safe change established')
+        blockers.append('Host/Match/Include contexts and instance overrides require review')
+        if key == 'ssh_client':
+            blockers.append('Client directives are partial, not an effective per-destination policy')
+    else:
+        config = application_config(key)
+        current = dict(group_restrictions=config, relevant_directives=nginx_group_directives())
+        blockers.append('nginx contexts, linked TLS capabilities and effective precedence require review')
+        if config.get('restrictions'):
+            blockers.append('Explicit group allowlist preserved; adding algorithms requires administrator review')
+        # Do not invent a deployable group list from a version string.
+    preview = dict(target=target, current=current, proposed_changes=changes,
+                   reason='Prefer supported hybrid key exchange without changing authentication policies',
+                   affected_service='sshd' if key == 'ssh_server' else 'nginx' if key == 'nginx' else 'ssh client',
+                   activation='reload after validation' if key != 'ssh_client' else 'new client invocations',
+                   rollback='No changes or backups made. Existing global --apply uses configuration backups and --rollback RUN_ID; packages and keys are not restored',
+                   blocked=blockers, apply_supported=False)
+    report['remediation'] = preview
+    if quiet == '0':
+        print(json.dumps(preview, indent=2))
+    log('WARN', target + ': read-only remediation preview; targeted apply unavailable')
+    return 1
+
+
+def nginx_group_directives():
+    # Read only the same supported files as inventory. Output crypto directives only.
+    import glob
+    rows = []
+    for pattern in CONFIG_PATHS['nginx']:
+        for filename in (glob.glob(pattern) if '*' in pattern else [pattern])[:128]:
+            try:
+                path = Path(filename)
+                if not path.is_file() or path.stat().st_size > 1024 * 1024:
+                    continue
+                for line in path.read_text().splitlines():
+                    match = re.match(r'^\s*(ssl_ecdh_curve|(?:proxy_)?ssl_conf_command\s+(?:Groups|Curves))\s+([A-Za-z0-9_:/?*+.-]+)\s*;', line)
+                    if match:
+                        rows.append(dict(directive=match[1], value=match[2]))
+            except (OSError, UnicodeError):
+                continue
+    return rows
+
+
 def application_inventory():
-    report.update(mode='applications', read_only=True, backend='applications', negotiations=[])
+    report.update(mode='applications', read_only=True, backend='applications', negotiations=[], authentication_observations=[])
     processes, hidden = runtime(details=True)
     rows = []
     for key, (label, binaries, names, flags) in APPLICATIONS.items():
@@ -2178,16 +2441,25 @@ def application_inventory():
             row['build_crypto'] = dict(implementation='unknown', version=None)
             row['limitations'].append('Client TLS backend only; supported groups and service behavior unverified')
         row['configuration'] = application_config(key)
+        if not key.startswith('ssh_'):
+            row['certificates'] = application_certificates(key)
+            row['handshake_signature'] = dict(status='not_tested', algorithm='unknown')
         if key in ('ssh_client', 'ssh_server'):
+            row['supported_kex_algorithms'] = []
+            row['supported_kex_status'] = 'unavailable'
             row['authentication_note'] = 'Hybrid key exchange does not establish post-quantum authentication or signature security'
             if key == 'ssh_client':
                 supported, reason = app_command(path, '-Q', 'kex')
                 row['application_capability'] = family(supported)
+                row['supported_kex_algorithms'] = (supported or '').splitlines()
+                row['supported_kex_status'] = reason or 'observed'
+                row['authentication'] = ssh_authentication(key, path)
                 row['limitations'].append('Client configuration is partial; user/Host/Match/Include and preferences are not evaluated')
             else:
                 baseline, reason, baseline_source = application_sshd_config(path, '-f', '/dev/null')
                 effective, effective_reason, source = application_sshd_config(path)
                 effective_kex = kex_list(effective)
+                row['authentication'] = ssh_authentication(key, path, effective, source)
                 row['configuration'].update(default_offer=family(kex_list(baseline)),
                                             default_algorithms=kex_list(baseline),
                                             default_source=baseline_source, algorithms=effective_kex,
@@ -2210,7 +2482,24 @@ def application_inventory():
             row['recommendations'].append('Repeat the audit with sufficient permissions for configuration and runtime mappings')
         if key == 'apache':
             row['mod_ssl'] = 'loaded' if any('/mod_ssl.so' in lib['path'] for lib in row['runtime_crypto']) else 'unknown'
+        row['recommendation_actions'] = []
+        if row['configuration']['status'] == 'configuration_restricted':
+            directive = {'apache': 'SSLOpenSSLConfCmd Groups/Curves',
+                         'haproxy': 'frontend/backend curves', 'postfix': 'tls_eecdh_auto_curves',
+                         'dovecot': 'ssl_curve_list', 'nginx': 'ssl_ecdh_curve/ssl_conf_command'}.get(key, 'KexAlgorithms')
+            row['recommendation_actions'].append(dict(kind='configuration_review', directive=directive,
+                reason='Explicit classical group allowlist observed; retain administrator restrictions until approved'))
+        backend = row['reported_runtime_crypto']['implementation']
+        if backend == 'unknown':
+            backend = row['version_output_crypto']['implementation']
+        if key == 'caddy':
+            backend = 'Go crypto/tls'
+        if backend not in ('unknown', 'OpenSSL'):
+            row['recommendation_actions'].append(dict(kind='application_or_backend_upgrade_review',
+                implementation=backend, reason='Independent TLS implementation; system OpenSSL upgrades do not establish capability'))
         if key not in ('ssh_client', 'ssh_server'):
+            row['recommendation_actions'].append(dict(kind='capability_verification',
+                reason='Verify application/backend group support before configuration or package changes; no library substitution proposed'))
             row['recommendations'].append('Verify TLS negotiation using a compatible client and an endpoint with established ownership')
         else:
             row['recommendations'].append('Verify SSH negotiation using a compatible peer; hybrid exchange does not protect authentication signatures')
@@ -2234,6 +2523,14 @@ def application_inventory():
             if config == 'unknown':
                 config = row['configuration']['effective']
             print(f"{row['name']:<18} {stack:<19} {state:<22} {config:<24} not tested")
+            if 'authentication' in row:
+                auth = row['authentication']
+                families = sorted({a['family'] for a in auth['configured_host_algorithms']})
+                print('  Configured host signatures: ' + (', '.join(families) or 'unavailable') +
+                      '; successful user authentication: not tested')
+            for cert in row.get('certificates', {}).get('certificates', []):
+                print('  Certificate public key: ' + cert['public_key']['algorithm'] +
+                      '; issuer signature: ' + cert['issuer_signature']['algorithm'])
         print('Applications: {detected}; observed hybrid: {observed_hybrid}; configuration restrictions: '
               '{configuration_restricted}; further verification: {further_verification}'.format(**summary))
     log('WARN' if detected else 'INFO', 'Passive application inventory: negotiation and authentication require separate verification')
@@ -2242,11 +2539,34 @@ def application_inventory():
 
 def main():
     global apt, apt_pkg
+    if action == 'authentication_details':
+        key = remediation_target.replace('-', '_')
+        path = application_binary(APPLICATIONS[key][1])
+        effective, source = None, None
+        if key == 'ssh_server' and path:
+            effective, _, source = application_sshd_config(path)
+        auth = ssh_authentication(key, path, effective, source)
+        for field, value in auth.items():
+            print(field + ': ' + json.dumps(value, separators=(',', ':')))
+        return 0
+    if action == 'certificate_details':
+        for key in ('nginx', 'apache'):
+            print(key + ': ' + json.dumps(application_certificates(key), separators=(',', ':')))
+        return 0
+    if action == 'certificate_text':
+        # storeutl uses numbered certificate blocks; x509 output is a single block.
+        blocks = re.split(r'^\d+: Certificate.*$', Path(remediation_target).read_text(), flags=re.M)
+        for block in blocks:
+            if 'Public Key Algorithm:' in block:
+                print(json.dumps(certificate_metadata(block), separators=(',', ':')))
+        return 0
     try:
-        backend, command = (None, None) if action == "applications" else detect_backend()
+        backend, command = (None, None) if action in ("applications", "remediation_preview") else detect_backend()
         report["backend"] = backend
         if action == "applications":
             rc = application_inventory()
+        elif action == "remediation_preview":
+            rc = remediation_preview(remediation_target)
         elif backend == "apt":
             import apt
             import apt_pkg
@@ -2264,7 +2584,7 @@ def main():
         rc = 2
     except Exception as error:
         hint = " (requires distro python3-apt)" if isinstance(error, ImportError) else ""
-        log("FAIL", f"{report['backend'].upper()} blocked: {error}{hint}")
+        log("FAIL", f"{str(report['backend'] or 'applications').upper()} blocked: {error}{hint}")
         rc = 3
     counts = {key: sum(c["status"] == status for c in checks)
               for key, status in zip(("ok", "warnings", "failures", "fixes"),
@@ -2292,14 +2612,18 @@ PYAPT
 
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --apply|--rollback|--upgrade|--dry-run|--policy|--probe|--probe-ssh|--no-local|--skip-ports|--timeout)
+    --remediate|--apply|--rollback|--upgrade|--dry-run|--policy|--probe|--probe-ssh|--no-local|--skip-ports|--timeout)
       APPLICATION_CONFLICT=1 ;;
   esac
   case $1 in
-    --json|--policy|--probe|--probe-ssh|--skip-ports|--timeout)
+    --remediate|--json|--policy|--probe|--probe-ssh|--skip-ports|--timeout)
       [[ -n ${2:-} && $2 != --* ]] || die "$1 requires a value" ;;
   esac
   case $1 in
+    --rollback|--upgrade|--policy|--probe|--probe-ssh|--no-local|--skip-ports|--timeout) REMEDIATION_CONFLICT=1 ;;
+  esac
+  case $1 in
+    --remediate) [[ -z $REMEDIATE ]] || die "select one remediation target"; REMEDIATE=$2; shift ;;
     --upgrade) UPGRADE=1 ;;
     --applications) APPLICATIONS=1 ;;
     --dry-run) DRY_RUN=1 ;;
@@ -2326,6 +2650,17 @@ if (( APPLICATIONS )); then
   (( APPLICATION_CONFLICT == 0 )) || die "--applications accepts only --json, --quiet, --no-color and --exit-zero"
   [[ -x /usr/bin/python3 ]] || die "--applications requires Python 3"
   ACTION=applications
+  dependency_planner
+  exit $?
+fi
+
+if [[ -n $REMEDIATE ]]; then
+  [[ $REMEDIATE == nginx || $REMEDIATE == ssh-client || $REMEDIATE == ssh-server ]] || die "unsupported remediation target"
+  (( REMEDIATION_CONFLICT == 0 )) || die "--remediate accepts only --dry-run, --json, --quiet, --no-color and --exit-zero"
+  [[ $ACTION != apply ]] || die "targeted --apply unavailable; use --remediate TARGET --dry-run"
+  (( DRY_RUN )) || die "--remediate requires --dry-run (preview only)"
+  [[ -x /usr/bin/python3 ]] || die "--remediate requires Python 3"
+  ACTION=remediation_preview
   dependency_planner
   exit $?
 fi

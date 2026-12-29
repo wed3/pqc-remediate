@@ -21,7 +21,10 @@ class Applications(unittest.TestCase):
         self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         g.update(application_binary=Mock(return_value=None), application_owner=Mock(return_value=None),
                  runtime=Mock(return_value=([], False)), app_command=Mock(return_value=(None, 'missing_dependency')),
-                 application_config=Mock(return_value=dict(status='unknown', effective='unknown')))
+                 application_config=Mock(return_value=dict(status='unknown', effective='unknown')),
+                 client_signature_config=Mock(return_value=('', None)),
+                 public_host_keys=Mock(return_value=dict(status='unavailable', keys=[])),
+                 application_certificates=Mock(return_value=dict(status='unavailable', certificates=[])))
 
     def inventory(self):
         self.g['application_inventory']()
@@ -181,7 +184,9 @@ class Applications(unittest.TestCase):
     def test_supported_ssh_is_not_negotiated_or_effective(self):
         self.installed('ssh')
         self.g['app_command'].side_effect = [('OpenSSH_10.0 OpenSSL 3.5.0', None),
-                                            ('curve25519-sha256\nmlkem768x25519-sha256', None)]
+                                            ('curve25519-sha256\nmlkem768x25519-sha256', None),
+                                            ('ssh-mldsa44-ed25519\nssh-ed25519', None),
+                                            ('ssh-mldsa44-ed25519\nssh-ed25519', None)]
         row = self.inventory()['ssh_client']
         self.assertEqual(row['application_capability'], 'hybrid_mlkem')
         self.assertEqual(row['configuration']['effective'], 'unknown')

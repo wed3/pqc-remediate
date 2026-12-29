@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Experimental v0.5.0
+
+* Added independent SSH signature inventory, including ML-DSA/Ed25519, accepted
+  user signature algorithms and public host key metadata. Explicit probes retain
+  selected host signatures separately from advertised algorithms and key exchange.
+* Separated certificate public keys, issuer signatures, parameters, expiration
+  and observed TLS handshake signature information. Removed classical-only
+  signature assumptions; unknown algorithms remain unknown.
+* Added read-only, application-specific remediation previews for OpenSSH client,
+  OpenSSH server and nginx, with reasons, blockers and activation/rollback limits.
+  Targeted apply is refused; administrator restrictions and existing hybrid
+  preferences are preserved. Other applications retain read-only recommendations.
+* Added authentication, preview, isolation and backup/rollback regression tests.
+  See the [authentication guide](linux/AUTHENTICATION.md).
+
 ### Experimental v0.4.0
 
 * Fixed SSH directive parsing for case and whitespace differences, with a
