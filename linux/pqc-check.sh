@@ -868,9 +868,16 @@ def family(algorithms):
     return "unknown"
 
 
+def ssh_directive(text, name):
+    for line in (text or "").splitlines():
+        fields = line.split(None, 1)
+        if len(fields) == 2 and fields[0].lower() == name.lower():
+            return fields[1].strip() or None
+    return None
+
+
 def kex_list(text):
-    return next((line.partition(" ")[2] for line in (text or "").splitlines()
-                 if line.startswith("kexalgorithms ")), None)
+    return ssh_directive(text, "kexalgorithms")
 
 
 def capabilities(strict=True):
@@ -1426,8 +1433,7 @@ def workflow():
         report["migration"] = {"ssh": "capability_installed", "tls": "unsupported"}
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "ssh.json"
-            port = next((line.split()[1] for line in (run("sshd", "-T") or "").splitlines()
-                         if line.startswith("port ")), "22")
+            port = ssh_directive(run("sshd", "-T"), "port") or "22"
             rc = subprocess.call(["bash", script, "--no-local", "--probe-ssh", "127.0.0.1:" + port,
                                   "--json", str(path), "--quiet"])
             if rc in (0, 1, 2) and path.exists():
@@ -1935,6 +1941,16 @@ def app_command(executable, *args):
         return None, 'command_unavailable'
 
 
+def application_sshd_config(path, *args):
+    text, reason = app_command(path, '-T', *args)
+    if reason in ('host_keys_unavailable', 'permission_denied'):
+        fallback, _ = app_command(path, '-G', *args)
+        if kex_list(fallback):
+            # -G prints configuration without -T's host-key validation.
+            return fallback, reason, 'sshd -G'
+    return text, reason, 'sshd -T' if text is not None else None
+
+
 def application_owner(path):
     if not path:
         return None
@@ -2116,7 +2132,7 @@ def application_inventory():
                    version_output_crypto=dict(implementation='unknown', version=None),
                    runtime_crypto=[], library_capability='unknown', application_capability='unknown',
                    configuration=dict(status='unknown', effective='unknown', coverage='partial'),
-                   observed_negotiation='unknown', authentication_security='unknown',
+                   observed_negotiation='unknown', negotiation_status='not_tested', authentication_security='unknown',
                    recommendations=[], limitations=[])
         rows.append(row)
         if not location and not instances:
@@ -2169,23 +2185,23 @@ def application_inventory():
                 row['application_capability'] = family(supported)
                 row['limitations'].append('Client configuration is partial; user/Host/Match/Include and preferences are not evaluated')
             else:
-                supported, reason = app_command(path, '-T', '-f', '/dev/null')
-                effective, effective_reason = app_command(path, '-T')
-                row['application_capability'] = family(kex_list(supported))
-                row['default_offer'] = row['application_capability']
-                if row['application_capability'] == 'classical_only':
-                    row['application_capability'] = 'unknown'
+                baseline, reason, baseline_source = application_sshd_config(path, '-f', '/dev/null')
+                effective, effective_reason, source = application_sshd_config(path)
                 effective_kex = kex_list(effective)
+                row['configuration'].update(default_offer=family(kex_list(baseline)),
+                                            default_algorithms=kex_list(baseline),
+                                            default_source=baseline_source, algorithms=effective_kex,
+                                            source=source, host_key_validation='passed' if source == 'sshd -T' else 'unknown')
                 row['configuration']['effective'] = family(effective_kex)
                 if effective_kex and group_restriction(effective_kex):
                     row['configuration']['status'] = 'configuration_restricted'
-                row['limitations'].append('Server baseline is the default-config offer, not an exhaustive supported-algorithm query; Match contexts and custom instance configs unverified')
+                row['limitations'].append('Server configuration offers do not establish executable capability or negotiation; Match contexts and custom instance configs unverified')
                 if effective_reason:
-                    row['limitations'].append('Server effective configuration: ' + effective_reason)
-                    if effective_reason in ('permission_denied', 'host_keys_unavailable'):
+                    row['limitations'].append('Server -T validation: ' + effective_reason)
+                    if source is None and effective_reason in ('permission_denied', 'host_keys_unavailable'):
                         row['recommendations'].append('Repeat the server audit with permissions to read its configuration and host keys')
             if reason:
-                row['limitations'].append('Supported key exchange query: ' + reason)
+                row['limitations'].append(('Default server configuration query: ' if key == 'ssh_server' else 'Supported key exchange query: ') + reason)
         if row['configuration']['status'] == 'configuration_restricted':
             row['recommendations'].append('Review SSH key exchange preferences' if key.startswith('ssh_') else 'Review TLS group restrictions in the indicated scopes')
         if any(lib['stale'] for lib in row['runtime_crypto']):
@@ -2206,17 +2222,18 @@ def application_inventory():
                    further_verification=len(detected))
     report['application_summary'] = summary
     if quiet == '0':
-        print(f"{'Application':<18} {'TLS/SSH stack':<19} {'Capability':<22} Negotiated")
-        for row in rows:
+        print(f"{'Application':<18} {'TLS/SSH stack':<19} {'Capability':<22} {'Configuration':<24} Negotiated")
+        for row in detected:
             stack = ','.join(sorted({lib['implementation'] for lib in row['runtime_crypto'] if lib['implementation'] != 'unknown'})) or row['reported_runtime_crypto']['implementation']
             if stack == 'unknown':
                 stack = row['build_crypto']['implementation']
             if stack == 'unknown':
                 stack = row['version_output_crypto']['implementation']
             state = row['application_capability']
-            if row['configuration']['status'] == 'configuration_restricted':
-                state += ' / restricted'
-            print(f"{row['name']:<18} {stack:<19} {state:<22} unknown")
+            config = row['configuration']['status']
+            if config == 'unknown':
+                config = row['configuration']['effective']
+            print(f"{row['name']:<18} {stack:<19} {state:<22} {config:<24} not tested")
         print('Applications: {detected}; observed hybrid: {observed_hybrid}; configuration restrictions: '
               '{configuration_restricted}; further verification: {further_verification}'.format(**summary))
     log('WARN' if detected else 'INFO', 'Passive application inventory: negotiation and authentication require separate verification')

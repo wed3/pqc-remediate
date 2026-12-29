@@ -20,6 +20,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert row['version'] or any('Version query:' in x for x in row['limitations']), row
         assert row['owning_packages'], row
         assert row['observed_negotiation'] == 'unknown'
+        assert row['negotiation_status'] == 'not_tested'
         assert row['authentication_security'] == 'unknown'
     assert report['application_summary']['observed_hybrid'] == 0
 print('Passive application inventory: native SSH discovery and unknown negotiation passed')

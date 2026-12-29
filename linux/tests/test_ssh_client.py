@@ -14,6 +14,16 @@ S = ssh.HYBRIDS[2]
 M = ssh.HYBRIDS[0]
 
 
+class EffectiveOutput(unittest.TestCase):
+    def test_case_and_whitespace_preserve_values_and_repeated_keys(self):
+        algorithms = 'mlkem768x25519-sha256,CurveMixed@Vendor'
+        output = ' \tKexAlgorithms\t  ' + algorithms + '\nUser\t sample1\n  USER   sample2\n'
+        with patch.object(ssh.subprocess, 'check_output', return_value=output):
+            effective = ssh.effective('example.invalid')
+        self.assertEqual(effective['kexalgorithms'], [algorithms])
+        self.assertEqual(effective['user'], ['sample1', 'sample2'])
+
+
 class Preference(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

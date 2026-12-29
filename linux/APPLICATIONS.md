@@ -10,6 +10,8 @@ Python bindings are not required.
 ```
 
 Only `--json`, `--quiet`, `--no-color` and `--exit-zero` may accompany this mode.
+Human-readable output lists detected applications; JSON retains every supported
+application, including missing ones.
 It performs no connections, port scans, package changes, configuration changes or
 service restarts. Existing audit, explicit `--probe` / `--probe-ssh` and
 configuration remediation commands remain separate. Explicit probes report
@@ -21,7 +23,7 @@ application without verified endpoint ownership.
 | Application | Local observations |
 | --- | --- |
 | OpenSSH client | `ssh -V`, supported `ssh -Q kex` algorithms, system KexAlgorithms directives |
-| OpenSSH server | `sshd -V`, default-config `sshd -T -f /dev/null` offer, `sshd -T` effective offer, KexAlgorithms directives |
+| OpenSSH server | `sshd -V`, default-config and effective offers from `sshd -T`, read-only `sshd -G` fallback for host-key/permission failures, KexAlgorithms directives |
 | nginx | `nginx -V`, separate built/running TLS version strings, TLS group directives |
 | Apache HTTP Server | `apache2 -v` / `httpd -v`, mapped mod_ssl and crypto libraries, SSLOpenSSLConfCmd Groups/Curves |
 | HAProxy | `haproxy -vv`, separate built/running TLS version strings, frontend/backend curve restrictions |
@@ -65,20 +67,23 @@ sharing. No local report needs to be committed.
 | reported_runtime_crypto | Explicit application runtime TLS report, including curl's backend |
 | runtime_crypto | Actually mapped selected libraries, owning packages and deleted/stale flags |
 | library_capability | Unknown: a mapped library alone does not measure its algorithms or provider state |
-| application_capability | Measured supported SSH algorithms or baseline server offer; TLS capability remains unknown |
-| hybrid_mlkem / hybrid_sntrup | SSH algorithm query or default offer includes the corresponding hybrid; no negotiation implied |
+| application_capability | Measured client supported SSH algorithms; server executable and TLS capability remain unknown |
+| hybrid_mlkem / hybrid_sntrup | Client algorithm query or server configuration offer includes the corresponding hybrid; no negotiation implied |
 | classical_only | Complete client supported-algorithm query lists only recognized classical algorithms; not inferred from a connection |
 | configuration_restricted | A literal classical-only allowlist was observed; it may affect only a context, include or instance |
 | configuration.effective | Server default-context effective offer when available; otherwise unknown |
 | unknown | Observation unavailable, ambiguous, unmeasured or outside partial coverage |
 | not_installed / not_running | Installation or process status, separate from algorithm/configuration fields |
 | observed_negotiation | Always unknown in passive inventory; no readiness assertion |
+| negotiation_status | not_tested in passive inventory; displayed as "not tested" |
 | authentication_security | Unknown; hybrid exchange alone establishes no signature or authentication protection |
 
 No application is declared ready from a package version, library mapping, absent
 override, configuration token or Go version. `potentially_capable` is reserved
 for future directly supported observations and is not currently emitted. A
-classical default server offer does not establish its complete supported set.
+server configuration offer does not establish its complete executable capability.
+Server configuration retains the algorithm identifiers, default offer, query
+source and host-key validation status separately from application capability.
 
 ## Permissions and limitations
 
@@ -86,8 +91,14 @@ Run as your normal user first. Inaccessible process maps and configurations are
 reported as partial; `hidepid` can prevent establishing stopped status. No sudo
 or host changes are necessary. If permissions allow, rerun with an account that
 can inspect the relevant service. Missing/unreadable host keys can prevent
-`sshd -T` even when the server binary is installed; the reason stays visible.
-No temporary keys or alternate server configuration are created.
+`sshd -T` even when the server binary is installed. On host-key or permission
+failures, inventory tries `sshd -G` with the same configuration arguments. Older
+versions that lack `-G` stay unknown; configuration syntax errors do not trigger
+the fallback. The original failure stays visible. `-G` output is a configuration
+observation without `-T` host-key validation, executable-capability verification
+or negotiated authentication. Directive names are case-insensitive; algorithm
+identifiers retain their original spelling. No temporary keys or alternate
+server configuration are created.
 
 Configuration inspection covers conventional files and common drop-in locations,
 with a 1 MiB per-file limit and at most 128 matches per pattern. It does not

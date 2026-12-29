@@ -4,6 +4,12 @@
 
 ### Experimental v0.4.0
 
+* Fixed SSH directive parsing for case and whitespace differences, with a
+  read-only sshd configuration fallback when host-key validation is unavailable.
+  Server configuration stays separate from executable capability and negotiation.
+  Passive negotiations display as not tested; absent applications remain in JSON
+  but are hidden from the default inventory table.
+
 * Added standalone, passive application inventory for OpenSSH client/server,
   nginx, Apache, HAProxy, Caddy and curl, with conservative mail/database coverage.
 * Separated installation, process instances, package ownership, build/runtime TLS

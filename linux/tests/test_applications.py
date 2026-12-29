@@ -37,6 +37,77 @@ class Applications(unittest.TestCase):
             self.assertEqual(row['application_capability'], 'not_installed')
         self.g['app_command'].assert_not_called()
 
+    def test_ssh_directive_case_whitespace_and_unchanged_algorithms(self):
+        algorithms = 'mlkem768x25519-sha256,sntrup761x25519-sha512,CurveMixed@Vendor'
+        for directive in ('kexalgorithms', 'KexAlgorithms', 'KEXALGORITHMS'):
+            for separator in (' ', '   ', '\t', '\t  '):
+                text = 'OtherDirective ignored\n  \t' + directive + separator + algorithms + '  \n'
+                self.assertEqual(self.g['kex_list'](text), algorithms)
+        for text in (None, '', 'KexAlgorithms', 'KexAlgorithms   ', 'KexAlgorithmsExtra value'):
+            self.assertIsNone(self.g['kex_list'](text))
+        self.assertEqual(self.g['ssh_directive'](' \tPort\t  2200', 'port'), '2200')
+
+    def test_sshd_config_fallback_is_not_capability_or_negotiation(self):
+        self.installed('sshd')
+        algorithms = 'mlkem768x25519-sha256,sntrup761x25519-sha512,curve25519-sha256'
+        def query(path, *args):
+            if args == ('-V',):
+                return 'OpenSSH_10.6p2', None
+            if args[0] == '-T':
+                return None, 'host_keys_unavailable'
+            self.assertEqual(args[0], '-G')
+            return '  KexAlgorithms\t  ' + algorithms, None
+        self.g['app_command'].side_effect = query
+        row = self.inventory()['ssh_server']
+        self.assertEqual(row['configuration']['source'], 'sshd -G')
+        self.assertEqual(row['configuration']['default_source'], 'sshd -G')
+        self.assertEqual(row['configuration']['effective'], 'hybrid_mlkem')
+        self.assertEqual(row['configuration']['algorithms'], algorithms)
+        self.assertEqual(row['configuration']['host_key_validation'], 'unknown')
+        self.assertEqual(row['application_capability'], 'unknown')
+        self.assertEqual(row['observed_negotiation'], 'unknown')
+        self.assertEqual(row['negotiation_status'], 'not_tested')
+        self.assertEqual(row['authentication_security'], 'unknown')
+        self.assertEqual(self.g['report']['application_summary']['observed_hybrid'], 0)
+        calls = [call.args[1:] for call in self.g['app_command'].call_args_list]
+        self.assertEqual(calls, [('-V',), ('-T', '-f', '/dev/null'), ('-G', '-f', '/dev/null'), ('-T',), ('-G',)])
+
+    def test_sshd_T_observation_does_not_become_executable_capability(self):
+        self.installed('sshd', '  KexAlgorithms\t mlkem768x25519-sha256,curve25519-sha256')
+        row = self.inventory()['ssh_server']
+        self.assertEqual(row['configuration']['source'], 'sshd -T')
+        self.assertEqual(row['configuration']['effective'], 'hybrid_mlkem')
+        self.assertEqual(row['configuration']['host_key_validation'], 'passed')
+        self.assertEqual(row['application_capability'], 'unknown')
+        self.assertNotIn('-G', repr(self.g['app_command'].call_args_list))
+
+    def test_sshd_unsupported_fallback_and_config_errors(self):
+        for failure, fallback in [('host_keys_unavailable', (None, 'configuration_or_command_unavailable')),
+                                  ('permission_denied', ('Port 22', None))]:
+            self.g['app_command'].reset_mock()
+            self.g['app_command'].side_effect = [(None, failure), fallback]
+            text, reason, source = self.g['application_sshd_config']('/usr/bin/sshd')
+            self.assertEqual((text, reason, source), (None, failure, None))
+        self.g['app_command'].reset_mock()
+        self.g['app_command'].side_effect = [(None, 'configuration_or_command_unavailable')]
+        self.assertEqual(self.g['application_sshd_config']('/usr/bin/sshd'),
+                         (None, 'configuration_or_command_unavailable', None))
+        self.g['app_command'].assert_called_once_with('/usr/bin/sshd', '-T')
+
+    def test_human_output_hides_missing_but_json_is_complete(self):
+        self.installed('curl', 'curl 8.24.0 OpenSSL/4.1.1')
+        self.g['quiet'] = '0'
+        with contextlib.redirect_stdout(io.StringIO()) as stdout:
+            rows = self.inventory()
+        output = stdout.getvalue()
+        self.assertIn('curl', output)
+        self.assertIn('not tested', output)
+        self.assertNotIn('nginx', output)
+        self.assertNotIn('not_installed', output)
+        self.assertEqual(len(rows), 11)
+        self.assertFalse(rows['nginx']['installed'])
+        self.assertTrue(all(row['negotiation_status'] == 'not_tested' for row in rows.values()))
+
     def test_installed_stopped_unknown_negotiation(self):
         self.installed('nginx', 'nginx/1.28.0\nbuilt with OpenSSL 3.5.1\nrunning with OpenSSL 3.5.2')
         row = self.inventory()['nginx']
@@ -104,7 +175,7 @@ class Applications(unittest.TestCase):
         row = self.inventory()['ssh_server']
         self.assertEqual(row['running'], 'unknown')
         self.assertEqual(row['application_capability'], 'unknown')
-        self.assertIn('Server effective configuration: host_keys_unavailable', row['limitations'])
+        self.assertIn('Server -T validation: host_keys_unavailable', row['limitations'])
         self.assertTrue(any('permissions' in r for r in row['recommendations']))
 
     def test_supported_ssh_is_not_negotiated_or_effective(self):

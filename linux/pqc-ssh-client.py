@@ -102,10 +102,11 @@ def effective(destination, config=None):
     result = {}
     # ssh -G has repeated multi-value keys; retain ordering and every value.
     for line in text.splitlines():
-        key, sep, value = line.partition(' ')
-        if not sep:
+        fields = line.split(None, 1)
+        if len(fields) != 2:
             raise ValueError('invalid effective SSH configuration')
-        result.setdefault(key, []).append(value)
+        key, value = fields
+        result.setdefault(key.lower(), []).append(value.strip())
     if len(result.get('kexalgorithms', [])) != 1:
         raise ValueError('effective key exchange list unavailable')
     return result
