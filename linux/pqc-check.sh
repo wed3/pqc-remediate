@@ -73,7 +73,12 @@ info() { rec INFO "$*";                        [[ $QUIET -eq 1 ]] || printf '  %
 warn() { rec WARN "$*"; N_WARN=$((N_WARN+1)); printf '  %s[WARN]%s %s\n' "$C_WARN" "$C_0" "$*"; }
 fail() { rec FAIL "$*"; N_FAIL=$((N_FAIL+1)); printf '  %s[FAIL]%s %s\n' "$C_FAIL" "$C_0" "$*"; }
 fix()  { rec FIX "$*"; N_FIX=$((N_FIX+1));   printf '  %s[FIX ]%s %s\n' "$C_FIX" "$C_0" "$*"; }
-hint() { rec HINT "$*";                        [[ $QUIET -eq 1 ]] || printf '         %s-> %s%s\n' "$C_DIM" "$*" "$C_0"; }
+ARCH_FAMILY=0
+hint() {
+  if (( ARCH_FAMILY )) && [[ $* == *upgrade* ]]; then
+    set -- "Arch partial upgrades are unsupported; use your normal full-system upgrade procedure and rerun the audit"
+  fi
+  rec HINT "$*";                        [[ $QUIET -eq 1 ]] || printf '         %s-> %s%s\n' "$C_DIM" "$*" "$C_0"; }
 die()  { printf 'error: %s\n' "$*" >&2; exit 3; }
 
 # JSON: one record per line (status, section, message), separated by \037
@@ -401,6 +406,10 @@ listening_ports() {
 check_platform() {
   section "Platform"
   local os="unknown"
+  if [[ -r /etc/os-release ]] && (. /etc/os-release; [[ $ID == arch || " ${ID_LIKE:-} " == *" arch "* ]]); then
+    ARCH_FAMILY=1
+    info "Arch rolling release: partial upgrades are unsupported; use your normal full-system upgrade procedure and rerun the audit"
+  fi
   [[ -r /etc/os-release ]] && os=$(. /etc/os-release; echo "${PRETTY_NAME:-$ID}")
   info "$(hostname) - $os - kernel $(uname -r) - pqc-check $VERSION, policy $POLICY, mode $ACTION"
   is_root || info "not running as root: sshd -T, service configs and --apply need root"
@@ -489,7 +498,7 @@ check_sshd() {
 apply_sshd() {
   local sshd=$1 eff=$2 want pq conf
   pq=$(ssh_pq_list | paste -sd, -)
-  [[ -n $pq ]] || { fail "this OpenSSH has no PQ key exchange: upgrade OpenSSH first"; return; }
+  [[ -n $pq ]] || { fail "this OpenSSH has no PQ key exchange"; hint "upgrade OpenSSH first"; return; }
   if [[ $POLICY == strict ]]; then want=$pq
   else want=$(printf '%s\n' "${pq//,/$'\n'}" "${eff//,/$'\n'}" | awk 'NF && !seen[$0]++' | paste -sd, -); fi
   if grep -qiE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/' /etc/ssh/sshd_config; then
@@ -1445,6 +1454,14 @@ def detect_backend():
     report["distribution"] = dict(id=distro, version_id=fields.get("VERSION_ID", "").strip('"'))
     if distro in ("debian", "ubuntu"):
         return "apt", None
+    ancestry = fields.get("ID_LIKE", "").strip('"').strip("'").split()
+    if distro == "arch" or "arch" in ancestry:
+        if not all(shutil.which(tool) for tool in ("pacman", "pacman-conf", "vercmp")):
+            raise RuntimeError("Arch planning requires pacman, pacman-conf and vercmp")
+        dbpath = run("pacman-conf", "DBPath")
+        if not dbpath or not (Path(dbpath) / "local").is_dir() or run("pacman", "-Qq", "pacman") != "pacman":
+            raise RuntimeError("Arch installed package database unavailable")
+        return "pacman", "pacman"
     if distro not in ("fedora", "rhel", "rocky", "almalinux", "centos"):
         raise RuntimeError("no supported dependency backend for " + distro)
     for command in ("dnf5", "dnf", "dnf4"):
@@ -1681,6 +1698,172 @@ def dnf_plan(backend, command):
     return 2 if plan["blocked"] else 1
 
 
+# Pacman queries use existing databases only; never request a transaction.
+PACMAN_BASE = ("openssh", "openssl", "openssl-1.1", "nginx", "apache", "haproxy",
+               "caddy", "gnutls", "libssh", "libssh2", "curl")
+
+
+def pacman_config(key):
+    value = run("pacman-conf", key)
+    if value is None:
+        raise RuntimeError("pacman configuration unavailable: " + key)
+    return value.splitlines()
+
+
+def pacman_info(text):
+    """Read stable C-locale field labels, excluding descriptions and personal data."""
+    fields = {}
+    for line in (text or "").splitlines():
+        if line and not line[0].isspace() and ":" in line:
+            key, value = line.split(":", 1)
+            fields[key.strip()] = value.strip()
+    if not text:
+        return None
+    if not all(fields.get(key) for key in ("Name", "Version", "Architecture")):
+        raise RuntimeError("unsupported pacman package information")
+    return dict(name=fields["Name"], version=fields["Version"],
+                architecture=fields["Architecture"], repository=fields.get("Repository"),
+                groups=[] if fields.get("Groups", "None") == "None" else fields["Groups"].split())
+
+
+def pacman_compare(left, right):
+    result = run("vercmp", left, right)
+    if result not in ("-1", "0", "1"):
+        raise RuntimeError("native Arch version comparison unavailable (requires vercmp)")
+    return int(result)
+
+
+def pacman_metadata(dbpath, repositories):
+    observations = []
+    for repo in repositories:
+        path = Path(dbpath) / "sync" / (repo + ".db")
+        try:
+            age = max(0, int(time.time() - path.stat().st_mtime))
+            # Verify readability, without parsing or modifying the database.
+            with path.open("rb") as stream:
+                if not stream.read(1):
+                    raise OSError("empty database")
+            observations.append(dict(repository=repo, age_seconds=age, possibly_stale=age > 172800))
+        except OSError:
+            observations.append(dict(repository=repo, status="missing_or_inaccessible"))
+    return dict(cache_only=True, observations=observations,
+                status="missing_or_inaccessible" if not repositories or any(
+                    "status" in row for row in observations) else "freshness_unknown",
+                limitation="Local database age over 48 hours is a hint only; freshness and installability are unknown")
+
+
+def pacman_plan():
+    log("INFO", "Backend: pacman; read-only Arch dependency planning")
+    report["read_only"] = True
+    distribution = report.get("distribution", {})
+    log("INFO", "Distribution: " + distribution.get("id", "unknown") + " " + distribution.get("version_id", ""))
+    if action == "apply":
+        log("FAIL", "Automatic pacman transactions are unsupported; no package or configuration changes attempted")
+        return 3
+    import fnmatch
+    repositories = pacman_config("--repo-list")
+    dbpath = pacman_config("DBPath")[0]
+    architectures = pacman_config("Architecture")
+    constraints = dict(ignore_pkg=pacman_config("IgnorePkg"), ignore_group=pacman_config("IgnoreGroup"),
+                       repository_priority=repositories, repository_usage={})
+    for repo in repositories:
+        usage = run("pacman-conf", "--repo", repo, "Usage")
+        constraints["repository_usage"][repo] = usage.split() if usage else []
+    limitations = ["Read-only local metadata; no refresh, downloads, dependency resolution or installation",
+                  "Candidates are unverified and may be stale or uninstallable; versions do not prove PQC capability",
+                  "Arch partial upgrades are unsupported: use your normal full-system upgrade procedure and rerun the audit",
+                  "Installed package availability does not establish running service behavior; process visibility may be incomplete",
+                  "Installed repository provenance is unknown; foreign packages are not assumed to originate from the AUR"]
+    plan = dict(packages={}, transaction=[], blocked=[], limitations=limitations,
+                transaction_simulation="unavailable", metadata=pacman_metadata(dbpath, repositories),
+                constraints=constraints, runtime=runtime())
+    report["plan"] = plan
+    for item in limitations:
+        log("WARN", item)
+    if plan["metadata"]["status"] == "missing_or_inaccessible":
+        plan["blocked"].append("Configured sync metadata missing or inaccessible; repository priority coverage incomplete")
+    if any(row.get("possibly_stale") for row in plan["metadata"]["observations"]):
+        log("WARN", "Some local sync databases are older than 48 hours; candidate freshness unknown")
+    try:
+        probes = capabilities(strict=False)
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+        probes = {}
+        log("WARN", "Capability unknown: " + str(error))
+    for component, value in probes.items():
+        log("INFO", component + " measured ML-KEM capability: " + str(value))
+    # Runtime library owners extend only the relevant inventory, not the whole system.
+    linked = dnf_optional_run("ldd", "/usr/bin/openssl") or ""
+    mappings = list(plan["runtime"]) + [("openssl", path) for path in re.findall(
+        r"lib(?:ssl|crypto)\.so\S* => (/\S+)", linked)]
+    names = set(PACMAN_BASE)
+    libraries = []
+    for service, path in mappings:
+        if path.startswith("/"):
+            owners = (run("pacman", "-Qqo", "--", path.removesuffix(" (deleted)")) or "").splitlines()
+            names.update(owners)
+            libraries.append(dict(service=service, path=path, owners=owners))
+            log("INFO", service + " runtime library " + path + "; owners: " + (", ".join(owners) or "unknown"))
+    plan["runtime_libraries"] = libraries
+    for name in sorted(names):
+        installed = pacman_info(run("pacman", "-Qi", "--", name))
+        if not installed:
+            plan["packages"][name] = dict(installed=None, candidate=None, reason="not installed")
+            log("INFO", name + "; not installed")
+            continue
+        # -Qm is relative to the visible sync databases, never an origin assertion.
+        foreign = run("pacman", "-Qmq", "--", name)
+        installed.update(origin_kind="unknown", foreign_to_visible_sync=bool(foreign))
+        candidates = []
+        for repo in repositories:
+            candidate = pacman_info(run("pacman", "-Si", "--", repo + "/" + name))
+            if candidate:
+                candidates.append(candidate)
+        # Priority wins regardless of version. Never fall through to a lower repo
+        # just because the first package has a different architecture or Usage.
+        candidate = candidates[0] if candidates else None
+        ignored = ["IgnorePkg:" + pattern for pattern in constraints["ignore_pkg"]
+                   if fnmatch.fnmatchcase(name, pattern)]
+        ignored += ["IgnoreGroup:" + pattern for pattern in constraints["ignore_group"]
+                    if any(fnmatch.fnmatchcase(group, pattern) for group in installed["groups"] +
+                           (candidate["groups"] if candidate else []))]
+        comparison = None
+        if candidate:
+            comparison = pacman_compare(candidate["version"], installed["version"])
+        capability = probes.get("openssl") if name == "openssl" else None
+        measured = None
+        if name == "openssh":
+            measured = dict(client=probes.get("openssh-client"), server=probes.get("openssh-server"))
+            capability = (True if all(v is True for v in measured.values()) else
+                          False if any(v is False for v in measured.values()) else None)
+        restrictions = list(ignored)
+        if candidate:
+            if candidate["architecture"] not in [*architectures, "any"]:
+                restrictions.append("candidate architecture not configured")
+            usage = constraints["repository_usage"][candidate["repository"]]
+            if not set(usage).intersection({"All", "Upgrade"}):
+                restrictions.append("repository not enabled for upgrades or Usage unknown")
+        reason = ("candidate unavailable in visible sync databases" if not candidate else
+                  "upgrade available; installability unknown" if comparison > 0 else
+                  "installed newer than repository candidate" if comparison < 0 else "current in local metadata")
+        row = dict(installed=installed, candidate=candidate, repository_available=bool(candidate),
+                   candidate_repositories=[c["repository"] for c in candidates],
+                   candidate_capability="unverified" if candidate else None,
+                   comparison=comparison, upgrade_available=comparison == 1,
+                   capability=capability, measured_capabilities=measured,
+                   upgrade_purpose=("ordinary" if capability is True else "pqc_unverified" if capability is False
+                                    else "unknown") if comparison == 1 else None,
+                   ignored=bool(ignored), restrictions=restrictions, eligible=False, reason=reason)
+        plan["packages"][name] = row
+        log("INFO", name + ":" + installed["architecture"] + " " + installed["version"] +
+            ("; candidate " + candidate["version"] + " (" + candidate["repository"] + ")" if candidate else "") +
+            "; " + reason)
+        for restriction in restrictions:
+            log("WARN", name + ": " + restriction)
+    for reason in plan["blocked"]:
+        log("FAIL", reason)
+    return 2 if plan["blocked"] else 1
+
+
 def main():
     global apt, apt_pkg
     try:
@@ -1693,6 +1876,8 @@ def main():
             if release()[0] not in ("debian", "ubuntu"):
                 raise RuntimeError("only Debian and Ubuntu APT are supported")
             rc = workflow()
+        elif backend == "pacman":
+            rc = pacman_plan()
         else:
             rc = dnf_plan(backend, command)
     except MigrationFailure as error:

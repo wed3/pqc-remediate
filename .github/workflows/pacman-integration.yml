@@ -1,0 +1,23 @@
+name: Pacman integration
+on:
+  push:
+    paths: ['linux/**', '.github/workflows/pacman-integration.yml']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pacman-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  arch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check native pacman output and unchanged package state
+        run: >-
+          docker run --rm --mount type=bind,source="$PWD",target=/src,readonly
+          archlinux:base bash /src/linux/tests/integration/pacman.sh

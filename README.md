@@ -58,6 +58,13 @@ See the [DNF guide](linux/DNF.md) for tested distributions, dependencies,
 crypto-policy observations and planning limitations. `--upgrade --apply` is
 unsupported for DNF; configuration-only `--apply` remains available.
 
+Experimental read-only pacman planning supports Arch and compatible derivatives.
+It uses existing local sync databases and native version comparison, reports
+repository priority and ignore restrictions, and refuses automatic installation.
+Arch partial upgrades are unsupported: use your normal full-system upgrade
+procedure and rerun the audit. See the [pacman guide](linux/PACMAN.md) for usage
+and metadata limitations.
+
 ## VM results (amd64)
 
 | System | Changes | SSH | TLS |

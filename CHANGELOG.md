@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Experimental v0.3.0
+
+* Added embedded, read-only Arch and pacman derivative dependency planning with
+  relevant installed packages, local sync candidates and native version comparison.
+* Reported repository priority, foreign packages with unknown origins, ignore
+  restrictions, metadata ages, runtime library ownership and measured capability.
+  Partial upgrades are unsupported; automatic pacman transactions are refused.
+* Added focused fixtures and an official Arch container integration job that
+  checks native output and unchanged package state. See [PACMAN.md](linux/PACMAN.md).
+
 ### Experimental v0.2.0
 
 * Added embedded, read-only DNF4/DNF5 dependency planning with RPM inventory,
